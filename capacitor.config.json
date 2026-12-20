@@ -1,0 +1,13 @@
+{
+  "appId": "app.voltnet.browser",
+  "appName": "VoltNet Browser",
+  "webDir": "dist",
+  "backgroundColor": "#07090F",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#07090F",
+    "allowMixedContent": false
+  }
+}
