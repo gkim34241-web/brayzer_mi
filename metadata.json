@@ -1,0 +1,6 @@
+{
+  "name": "VoltNet Browser",
+  "description": "Неоновый браузер для Android в стиле киберпанка со встроенным блокировщиком рекламы, трекеров и поддержкой вкладок.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

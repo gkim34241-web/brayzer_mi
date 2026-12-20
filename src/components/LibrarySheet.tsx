@@ -1,0 +1,296 @@
+import {useState} from 'react';
+import {
+  Bookmark,
+  Download,
+  History,
+  Palette,
+  RotateCcw,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {AccentTheme, BookmarkItem, HistoryItem, ReaderTheme} from '../types';
+import {ACCENT_PRESETS, extractHost} from '../data/presets';
+import {usePWAInstall} from '../hooks/usePWAInstall';
+
+interface LibrarySheetProps {
+  open: boolean;
+  initialSection?: 'bookmarks' | 'history' | 'settings';
+  bookmarks: BookmarkItem[];
+  history: HistoryItem[];
+  accentTheme: AccentTheme;
+  readerTheme: ReaderTheme;
+  onClose: () => void;
+  onNavigate: (url: string) => void;
+  onDeleteBookmark: (id: string) => void;
+  onClearHistory: () => void;
+  onChangeAccent: (accent: AccentTheme) => void;
+  onChangeReaderTheme: (theme: ReaderTheme) => void;
+  onResetStats: () => void;
+}
+
+export function LibrarySheet({
+  open,
+  initialSection = 'bookmarks',
+  bookmarks,
+  history,
+  accentTheme,
+  readerTheme,
+  onClose,
+  onNavigate,
+  onDeleteBookmark,
+  onClearHistory,
+  onChangeAccent,
+  onChangeReaderTheme,
+  onResetStats,
+}: LibrarySheetProps) {
+  const [section, setSection] = useState<'bookmarks' | 'history' | 'settings'>(initialSection);
+  const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const {isInstallable, isInstalled, isIOS, install} = usePWAInstall();
+
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center sm:p-4">
+      <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Меню и настройки VoltNet"
+        className="animate-sheet-up relative flex max-h-[86vh] w-full flex-col overflow-hidden rounded-t-3xl border border-[var(--border-neon)] bg-[var(--bg-surface)] text-slate-100 shadow-2xl sm:max-w-lg sm:rounded-3xl"
+      >
+        <div className="mx-auto mt-2.5 h-1.5 w-10 rounded-full bg-slate-700 sm:hidden" />
+
+        <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-4">
+          <h2 className="cyber-headline text-lg font-semibold text-white">Меню браузера</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Закрыть меню"
+            className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-400 hover:bg-white/5 hover:text-white"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Navigation tabs */}
+        <div className="px-5 pt-3">
+          <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--bg-canvas)] p-1">
+            {(
+              [
+                ['bookmarks', 'Закладки', Bookmark],
+                ['history', 'История', History],
+                ['settings', 'Тема', Palette],
+              ] as const
+            ).map(([id, label, Icon]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setSection(id)}
+                className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors ${
+                  section === id
+                    ? 'bg-[var(--bg-elevated)] text-white shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-5 py-4 pb-safe">
+          {section === 'bookmarks' && (
+            <div className="divide-y divide-[var(--border-subtle)]">
+              {bookmarks.length === 0 ? (
+                <p className="py-8 text-center text-sm text-slate-400">Закладок пока нет.</p>
+              ) : (
+                bookmarks.map((bm) => (
+                  <div key={bm.id} className="flex items-center justify-between gap-2 py-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onNavigate(bm.url);
+                        onClose();
+                      }}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <div className="truncate text-sm font-medium text-white">{bm.title}</div>
+                      <div className="truncate font-mono text-xs text-slate-400">{extractHost(bm.url)}</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteBookmark(bm.id)}
+                      aria-label={`Удалить закладку ${bm.title}`}
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-white/5 hover:text-rose-400"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {section === 'history' && (
+            <div>
+              {history.length > 0 && (
+                <div className="mb-3 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={onClearHistory}
+                    className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] px-3 text-xs text-slate-300 hover:border-rose-500/40 hover:text-rose-300"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Очистить историю</span>
+                  </button>
+                </div>
+              )}
+              <div className="divide-y divide-[var(--border-subtle)]">
+                {history.length === 0 ? (
+                  <p className="py-8 text-center text-sm text-slate-400">История посещений пуста.</p>
+                ) : (
+                  history.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        onNavigate(item.url);
+                        onClose();
+                      }}
+                      className="block w-full py-3 text-left transition-colors hover:bg-white/[0.02]"
+                    >
+                      <div className="truncate text-sm font-medium text-white">{item.title}</div>
+                      <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-400">
+                        <span className="truncate font-mono">{extractHost(item.url)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="shrink-0 tabular-nums">
+                          {new Date(item.visitedAt).toLocaleTimeString('ru-RU', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {section === 'settings' && (
+            <div className="space-y-6">
+              {/* Neon accent selector */}
+              <div>
+                <div className="mb-2.5 text-xs font-medium text-slate-400">Неоновая палитра</div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {ACCENT_PRESETS.map((preset) => {
+                    const active = accentTheme === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => onChangeAccent(preset.id)}
+                        className={`flex min-h-[56px] flex-col items-start justify-center rounded-2xl border p-3 text-left transition-colors ${
+                          active
+                            ? 'border-[var(--border-neon)] bg-[var(--bg-elevated)] text-white'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 text-slate-300 hover:border-slate-600'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="h-3 w-3 rounded-full"
+                            style={{backgroundColor: preset.primary}}
+                          />
+                          <span
+                            className="h-3 w-3 rounded-full"
+                            style={{backgroundColor: preset.secondary}}
+                          />
+                        </div>
+                        <span className="mt-1.5 text-xs font-medium">{preset.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Webpage display theme */}
+              <div>
+                <div className="mb-2.5 text-xs font-medium text-slate-400">Оформление веб-страниц</div>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      ['cyber', 'Кибер-тёмная'],
+                      ['original', 'Оригинальная'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => onChangeReaderTheme(id)}
+                      className={`min-h-[44px] rounded-xl border px-3 text-sm font-medium transition-colors ${
+                        readerTheme === id
+                          ? 'border-[var(--border-neon)] bg-[var(--accent-primary)]/12 text-white'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Install as Android PWA */}
+              {!isInstalled && (isInstallable || isIOS) && (
+                <div>
+                  <div className="mb-2.5 text-xs font-medium text-slate-400">Установка на телефон</div>
+                  {isInstallable ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void install();
+                      }}
+                      className="neon-accent-bg flex h-12 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold"
+                    >
+                      <Download className="h-4 w-4" />
+                      <span>Установить VoltNet на Android</span>
+                    </button>
+                  ) : (
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowIOSGuide((v) => !v)}
+                        className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-sm font-medium text-white"
+                      >
+                        <Download className="h-4 w-4" />
+                        <span>Как добавить на экран «Домой»</span>
+                      </button>
+                      {showIOSGuide && (
+                        <p className="rounded-xl bg-[var(--bg-canvas)] p-3 text-xs leading-relaxed text-slate-300">
+                          Нажмите кнопку <strong>Поделиться</strong> в панели браузера, затем выберите{' '}
+                          <strong>На экран «Домой»</strong>.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Reset stats */}
+              <div className="border-t border-[var(--border-subtle)] pt-4">
+                <button
+                  type="button"
+                  onClick={onResetStats}
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 text-sm text-slate-300 transition-colors hover:border-rose-500/40 hover:text-rose-300"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  <span>Сбросить статистику щита</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

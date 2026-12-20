@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0D1220"/>
+      <stop offset="100%" stop-color="#05070C"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00F0FF"/>
+      <stop offset="100%" stop-color="#FF2A85"/>
+    </linearGradient>
+    <linearGradient id="bolt" x1="0.3" y1="0" x2="0.7" y2="1">
+      <stop offset="0%" stop-color="#A5F3FC"/>
+      <stop offset="50%" stop-color="#00F0FF"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#bg)"/>
+  <path
+    d="M256 76 L396 132 L380 288 C370 356 322 408 256 438 C190 408 142 356 132 288 L116 132 Z"
+    fill="#0E1526"
+    stroke="url(#edge)"
+    stroke-width="18"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M256 106 L368 150 L354 282 C346 336 308 380 256 406 C204 380 166 336 158 282 L144 150 Z"
+    fill="#080C16"
+    opacity="0.9"
+  />
+  <path
+    d="M276 146 L188 268 H248 L228 370 L328 240 H264 Z"
+    fill="url(#bolt)"
+    stroke="#080C16"
+    stroke-width="6"
+    stroke-linejoin="round"
+  />
+</svg>
