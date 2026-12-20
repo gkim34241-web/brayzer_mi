@@ -72,6 +72,7 @@ export interface BrowserTab {
   readerMode: boolean;
   hibernated: boolean;
   lastActiveAt: number;
+  directFrameUrl?: string | null;
 }
 
 export interface BookmarkItem {
@@ -106,6 +107,7 @@ export interface PerformanceSettings {
   gamerMode: boolean;
   showFps: boolean;
   searchEngine: SearchEngineId;
+  apiBaseUrl: string;
 }
 
 export interface TotalShieldStats {

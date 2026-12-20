@@ -118,6 +118,7 @@ export const DEFAULT_PERFORMANCE_SETTINGS: PerformanceSettings = {
   gamerMode: false,
   showFps: false,
   searchEngine: 'duckduckgo',
+  apiBaseUrl: '',
 };
 
 export const INITIAL_SHIELD_STATS: TotalShieldStats = {

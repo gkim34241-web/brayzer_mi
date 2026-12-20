@@ -1,5 +1,5 @@
 import {useEffect, useRef} from 'react';
-import {AlertCircle, BookOpen, Globe, RefreshCw, Search, ShieldCheck} from 'lucide-react';
+import {AlertCircle, BookOpen, ExternalLink, Globe, RefreshCw, Search, ShieldCheck} from 'lucide-react';
 import type {
   AdBlockSettings,
   BookmarkItem,
@@ -230,14 +230,30 @@ export function WebViewport({
             <div className="mt-5 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
               <p>{error}</p>
               {directUrl && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate(directUrl)}
-                  className="mt-3 min-h-[40px] rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-semibold text-[var(--accent-ink)]"
+                <a
+                  href={directUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-3 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-semibold text-[var(--accent-ink)]"
                 >
-                  Открыть {engineMeta.label} напрямую
-                </button>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>Открыть {engineMeta.label} напрямую</span>
+                </a>
               )}
+            </div>
+          )}
+
+          {!error && directUrl && results.length > 0 && (
+            <div className="mt-3 flex justify-end">
+              <a
+                href={directUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-[var(--accent-primary)]"
+              >
+                <ExternalLink className="h-3 w-3" />
+                <span>Полная выдача {engineMeta.label}</span>
+              </a>
             </div>
           )}
 
@@ -351,6 +367,34 @@ export function WebViewport({
           sandbox="allow-same-origin"
           referrerPolicy="no-referrer"
           className="h-full w-full border-0 bg-[#080b12]"
+        />
+      </div>
+    );
+  }
+
+  // Standalone Android APK fallback: direct site frame with external browser open bar
+  if (tab.directFrameUrl) {
+    return (
+      <div className="flex h-full w-full flex-col bg-[#080b12]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-slate-300">
+          <span className="truncate font-mono text-[11px] text-slate-400">
+            Прямой просмотр (без прокси)
+          </span>
+          <a
+            href={tab.directFrameUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--accent-ink)]"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            <span>Открыть сайт</span>
+          </a>
+        </div>
+        <iframe
+          title={tab.title}
+          src={tab.directFrameUrl}
+          referrerPolicy="no-referrer"
+          className="min-h-0 flex-1 w-full border-0 bg-white"
         />
       </div>
     );

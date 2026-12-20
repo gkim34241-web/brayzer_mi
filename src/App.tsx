@@ -49,6 +49,12 @@ import {WebViewport} from './components/WebViewport';
 import {AdBlockSheet} from './components/AdBlockSheet';
 import {TabsDrawer} from './components/TabsDrawer';
 import {LibrarySheet} from './components/LibrarySheet';
+import {
+  fetchWikipediaPageDirect,
+  isLikelyStandaloneMobile,
+  resolveApiUrl,
+  searchDirectClient,
+} from './services/clientSearch';
 
 const STORAGE_KEYS = {
   bookmarks: 'voltnet_bookmarks_v1',
@@ -359,7 +365,7 @@ export default function App() {
         return;
       }
 
-      // Live Ad-Free Multi-Engine Search
+      // Live Ad-Free Multi-Engine Search (with automatic standalone APK fallback)
       if (url.startsWith(SEARCH_PREFIX)) {
         const q = decodeURIComponent(url.slice(SEARCH_PREFIX.length));
         updateTab(tabId, (t) => ({
@@ -371,6 +377,7 @@ export default function App() {
           error: null,
           pageData: null,
           searchData: null,
+          directFrameUrl: null,
           blocked: [],
           savedKb: 0,
           savedMs: 0,
@@ -379,10 +386,31 @@ export default function App() {
           lastActiveAt: Date.now(),
         }));
 
+        const hasCustomProxy = Boolean(performance.apiBaseUrl?.trim());
+        const useDirectOnly = isLikelyStandaloneMobile() && !hasCustomProxy;
+
+        if (useDirectOnly) {
+          const directResult = await searchDirectClient(q, effectiveEngine);
+          updateTab(tabId, (t) => ({
+            ...t,
+            loading: false,
+            hibernated: false,
+            searchData: directResult,
+          }));
+          recordHistory(`Поиск: ${q}`, url, isIncognito);
+          return;
+        }
+
         try {
-          const resp = await fetch(
+          const searchEndpoint = resolveApiUrl(
             `/api/search?q=${encodeURIComponent(q)}&engine=${encodeURIComponent(effectiveEngine)}&adblock=${effectiveSettings.enabled ? '1' : '0'}`,
+            performance.apiBaseUrl || '',
           );
+          const resp = await fetch(searchEndpoint);
+          const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+          if (!resp.ok || !contentType.includes('application/json')) {
+            throw new Error('Proxy unavailable');
+          }
           const data = (await resp.json()) as {
             query: string;
             engine?: SearchEngineId;
@@ -417,22 +445,20 @@ export default function App() {
           recordBlockedStats(searchBlocked, searchBlocked.length * 38, searchBlocked.length * 90);
           recordHistory(`Поиск: ${q}`, url, isIncognito);
         } catch {
+          // Seamless fallback directly from device via CORS-friendly APIs
+          const directResult = await searchDirectClient(q, effectiveEngine);
           updateTab(tabId, (t) => ({
             ...t,
             loading: false,
-            searchData: {
-              query: q,
-              engine: effectiveEngine,
-              results: [],
-              blockedAds: 0,
-              error: 'Не удалось выполнить поиск. Проверьте подключение к сети.',
-            },
+            hibernated: false,
+            searchData: directResult,
           }));
+          recordHistory(`Поиск: ${q}`, url, isIncognito);
         }
         return;
       }
 
-      // Real External Web Page via Ad-Blocking Proxy
+      // Real External Web Page via Ad-Blocking Proxy (or direct APK view)
       updateTab(tabId, (t) => ({
         ...t,
         ...applyHistory(t),
@@ -441,13 +467,46 @@ export default function App() {
         loading: true,
         error: null,
         searchData: null,
+        directFrameUrl: null,
         readerMode: false,
         hibernated: false,
         lastActiveAt: Date.now(),
       }));
 
+      const hasCustomProxy = Boolean(performance.apiBaseUrl?.trim());
+      const useDirectBrowse = isLikelyStandaloneMobile() && !hasCustomProxy;
+
+      if (useDirectBrowse) {
+        const wikiPage = await fetchWikipediaPageDirect(url);
+        if (wikiPage) {
+          updateTab(tabId, (t) => ({
+            ...t,
+            url: wikiPage.finalUrl,
+            title: wikiPage.title,
+            loading: false,
+            error: null,
+            pageData: wikiPage,
+            directFrameUrl: null,
+            savedKb: wikiPage.savedKb,
+            savedMs: wikiPage.savedMs,
+          }));
+          recordHistory(wikiPage.title, wikiPage.finalUrl, isIncognito);
+          return;
+        }
+        updateTab(tabId, (t) => ({
+          ...t,
+          loading: false,
+          error: null,
+          pageData: null,
+          directFrameUrl: url,
+        }));
+        recordHistory(host, url, isIncognito);
+        return;
+      }
+
       try {
-        const resp = await fetch('/api/browse', {
+        const browseEndpoint = resolveApiUrl('/api/browse', performance.apiBaseUrl || '');
+        const resp = await fetch(browseEndpoint, {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
@@ -460,6 +519,11 @@ export default function App() {
             blockImages: effectiveSettings.blockImages,
           }),
         });
+
+        const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+        if (!contentType.includes('application/json')) {
+          throw new Error('PROXY_UNAVAILABLE');
+        }
 
         const payload = (await resp.json()) as LoadedPage & {error?: string};
         if (!resp.ok || payload.error) {
@@ -474,6 +538,7 @@ export default function App() {
           loading: false,
           error: null,
           pageData: payload,
+          directFrameUrl: null,
           blocked: payload.blocked || [],
           savedKb: payload.savedKb || 0,
           savedMs: payload.savedMs || 0,
@@ -481,16 +546,44 @@ export default function App() {
         recordBlockedStats(payload.blocked || [], payload.savedKb || 0, payload.savedMs || 0);
         recordHistory(payload.title || host, payload.finalUrl || url, isIncognito);
       } catch (err) {
+        if (err instanceof Error && err.message === 'PROXY_UNAVAILABLE') {
+          const wikiPage = await fetchWikipediaPageDirect(url);
+          if (wikiPage) {
+            updateTab(tabId, (t) => ({
+              ...t,
+              url: wikiPage.finalUrl,
+              title: wikiPage.title,
+              loading: false,
+              error: null,
+              pageData: wikiPage,
+              directFrameUrl: null,
+              savedKb: wikiPage.savedKb,
+              savedMs: wikiPage.savedMs,
+            }));
+            recordHistory(wikiPage.title, wikiPage.finalUrl, isIncognito);
+            return;
+          }
+          updateTab(tabId, (t) => ({
+            ...t,
+            loading: false,
+            error: null,
+            pageData: null,
+            directFrameUrl: url,
+          }));
+          recordHistory(host, url, isIncognito);
+          return;
+        }
         const message = err instanceof Error ? err.message : 'Не удалось открыть сайт.';
         updateTab(tabId, (t) => ({
           ...t,
           loading: false,
           error: message,
           pageData: null,
+          directFrameUrl: null,
         }));
       }
     },
-    [tabs, adblock, performance.searchEngine, updateTab, recordBlockedStats, recordHistory],
+    [tabs, adblock, performance.searchEngine, performance.apiBaseUrl, updateTab, recordBlockedStats, recordHistory],
   );
 
   // Sync AdTest blocked log live when adblock settings change on that tab

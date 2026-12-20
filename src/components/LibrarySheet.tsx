@@ -386,6 +386,27 @@ export function LibrarySheet({
                 </div>
               </div>
 
+              {/* Optional backend proxy server URL (for standalone APK) */}
+              <div>
+                <label
+                  htmlFor="voltnet-proxy-url"
+                  className="mb-2 block text-xs font-medium text-slate-400"
+                >
+                  Сервер фильтрации для APK (необязательно)
+                </label>
+                <input
+                  id="voltnet-proxy-url"
+                  type="url"
+                  value={performance.apiBaseUrl || ''}
+                  onChange={(e) => onUpdatePerformance({apiBaseUrl: e.target.value})}
+                  placeholder="https://your-voltnet-server.example.com"
+                  className="h-11 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 font-mono text-xs text-white placeholder:text-slate-500 focus:border-[var(--border-neon)] focus:outline-none"
+                />
+                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
+                  Без сервера в APK поиск работает напрямую через Википедию и DuckDuckGo, а сайты открываются в прямом режиме.
+                </p>
+              </div>
+
               {/* Install as Android PWA */}
               {!isInstalled && (isInstallable || isIOS) && (
                 <div>
