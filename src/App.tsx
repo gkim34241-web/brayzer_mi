@@ -42,6 +42,7 @@ import {
   INITIAL_SHIELD_STATS,
   NEWTAB_URL,
   normalizeOmniboxInput,
+  SEARCH_ENGINES,
   SEARCH_PREFIX,
 } from './data/presets';
 import {useOnlineStatus, usePWAInstall} from './hooks/usePWAInstall';
@@ -125,10 +126,18 @@ export default function App() {
     ...DEFAULT_ADBLOCK_SETTINGS,
     ...readJson<Partial<AdBlockSettings>>(STORAGE_KEYS.settings, {}),
   }));
-  const [performance, setPerformance] = useState<PerformanceSettings>(() => ({
-    ...DEFAULT_PERFORMANCE_SETTINGS,
-    ...readJson<Partial<PerformanceSettings>>(STORAGE_KEYS.perf, {}),
-  }));
+  const [performance, setPerformance] = useState<PerformanceSettings>(() => {
+    const saved = readJson<Partial<PerformanceSettings>>(STORAGE_KEYS.perf, {});
+    const merged: PerformanceSettings = {
+      ...DEFAULT_PERFORMANCE_SETTINGS,
+      ...saved,
+    };
+    const isValidEngine = SEARCH_ENGINES.some((e) => e.id === merged.searchEngine);
+    if (!isValidEngine) {
+      merged.searchEngine = DEFAULT_PERFORMANCE_SETTINGS.searchEngine;
+    }
+    return merged;
+  });
   const [stats, setStats] = useState<TotalShieldStats>(() =>
     readJson<TotalShieldStats>(STORAGE_KEYS.stats, INITIAL_SHIELD_STATS),
   );

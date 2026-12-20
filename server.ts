@@ -222,9 +222,8 @@ async function createServer() {
   app.get('/api/search', async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 200) : '';
     const rawEngine = typeof req.query.engine === 'string' ? req.query.engine : 'duckduckgo';
-    const engine = ['duckduckgo', 'wikipedia', 'mojeek', 'brave', 'yandex', 'google'].includes(rawEngine)
-      ? rawEngine
-      : 'duckduckgo';
+    const validEngines = ['duckduckgo', 'wikipedia', 'wiktionary', 'stackoverflow', 'github', 'yandex', 'google'];
+    const engine = validEngines.includes(rawEngine) ? rawEngine : 'duckduckgo';
     if (!q) {
       res.status(400).json({error: 'Введите поисковый запрос.'});
       return;
@@ -233,109 +232,103 @@ async function createServer() {
     const directUrls: Record<string, string> = {
       duckduckgo: `https://duckduckgo.com/?q=${encodeURIComponent(q)}`,
       wikipedia: `https://ru.wikipedia.org/w/index.php?search=${encodeURIComponent(q)}`,
-      brave: `https://search.brave.com/search?q=${encodeURIComponent(q)}`,
-      mojeek: `https://www.mojeek.com/search?q=${encodeURIComponent(q)}`,
+      wiktionary: `https://ru.wiktionary.org/w/index.php?search=${encodeURIComponent(q)}`,
+      stackoverflow: `https://ru.stackoverflow.com/search?q=${encodeURIComponent(q)}`,
+      github: `https://github.com/search?q=${encodeURIComponent(q)}`,
       yandex: `https://yandex.ru/search/?text=${encodeURIComponent(q)}`,
       google: `https://www.google.com/search?q=${encodeURIComponent(q)}`,
     };
     const directUrl = directUrls[engine];
     const adblockActive = parseBool(req.query.adblock, true);
 
-    // Engines with strict server-side captchas return a clean direct link immediately
-    if (engine === 'yandex' || engine === 'google') {
-      res.json({
-        query: q,
-        engine,
-        results: [],
-        blockedAds: 0,
-        adblockActive,
-        directUrl,
-        error: `Прямой просмотр ${engine === 'yandex' ? 'Яндекса' : 'Google'} ограничен защитой от ботов. Нажмите кнопку ниже, чтобы открыть выдачу напрямую, или переключитесь на DuckDuckGo / Википедию.`,
-      });
-      return;
-    }
-
-    // Fast official MediaWiki JSON API for Wikipedia RU (ultra-lightweight for 2 GB RAM)
-    if (engine === 'wikipedia') {
-      const apiUrl = `https://ru.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&utf8=1&format=json&srlimit=10`;
+    const fetchJsonSafe = async <T,>(url: string, extraHeaders?: Record<string, string>): Promise<T> => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
       try {
-        const resp = await fetch(apiUrl, {
+        const resp = await fetch(url, {
           signal: controller.signal,
-          headers: {'User-Agent': 'VoltNetBrowser/1.0 (https://voltnet.local)'},
+          headers: {'User-Agent': 'VoltNetBrowser/1.0', Accept: 'application/json', ...extraHeaders},
         });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const json = (await resp.json()) as {
-          query?: {search?: Array<{title: string; snippet?: string; pageid: number}>};
-        };
-        const items = json.query?.search || [];
-        const results = items.map((item) => {
-          const cleanSnippet = cheerio.load(item.snippet || '').text().replace(/\s+/g, ' ').trim();
-          return {
-            title: item.title,
-            url: `https://ru.wikipedia.org/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`,
-            snippet: cleanSnippet,
-            domain: 'ru.wikipedia.org',
-          };
-        });
-        res.json({query: q, engine, results, blockedAds: 0, adblockActive, directUrl});
-      } catch {
-        res.status(502).json({
-          query: q,
-          engine,
-          results: [],
-          blockedAds: 0,
-          directUrl,
-          error: 'Не удалось связаться с Википедией. Попробуйте DuckDuckGo или откройте напрямую.',
-        });
+        return (await resp.json()) as T;
       } finally {
         clearTimeout(timer);
       }
-      return;
-    }
+    };
+
+    const searchMediaWiki = async (host: 'ru.wikipedia.org' | 'ru.wiktionary.org') => {
+      const json = await fetchJsonSafe<{
+        query?: {search?: Array<{title: string; snippet?: string}>};
+      }>(
+        `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&utf8=1&format=json&srlimit=10`,
+      );
+      return (json.query?.search || []).map((item) => ({
+        title: item.title,
+        url: `https://${host}/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`,
+        snippet: cheerio.load(item.snippet || '').text().replace(/\s+/g, ' ').trim(),
+        domain: host,
+      }));
+    };
 
     try {
-      const results: Array<{title: string; url: string; snippet: string; domain: string}> = [];
+      if (engine === 'wikipedia' || engine === 'wiktionary') {
+        const host = engine === 'wikipedia' ? 'ru.wikipedia.org' : 'ru.wiktionary.org';
+        const results = await searchMediaWiki(host);
+        res.json({query: q, engine, results, blockedAds: 0, adblockActive, directUrl});
+        return;
+      }
+
+      if (engine === 'github') {
+        const json = await fetchJsonSafe<{
+          items?: Array<{
+            full_name: string;
+            html_url: string;
+            description?: string | null;
+            stargazers_count?: number;
+            language?: string | null;
+          }>;
+        }>(`https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&per_page=10`, {
+          Accept: 'application/vnd.github+json',
+        });
+        const results = (json.items || []).map((repo) => ({
+          title: repo.full_name,
+          url: repo.html_url,
+          snippet: [repo.description || 'Без описания', repo.language, repo.stargazers_count ? `★ ${repo.stargazers_count}` : '']
+            .filter(Boolean)
+            .join(' · '),
+          domain: 'github.com',
+        }));
+        res.json({query: q, engine, results, blockedAds: 0, adblockActive, directUrl});
+        return;
+      }
+
+      if (engine === 'stackoverflow') {
+        const json = await fetchJsonSafe<{
+          items?: Array<{
+            title: string;
+            link: string;
+            answer_count?: number;
+            score?: number;
+            tags?: string[];
+          }>;
+        }>(
+          `https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&q=${encodeURIComponent(q)}&site=ru.stackoverflow&pagesize=10`,
+        );
+        const results = (json.items || []).map((item) => ({
+          title: cheerio.load(item.title || '').text().replace(/\s+/g, ' ').trim(),
+          url: item.link,
+          snippet: [`Ответов: ${item.answer_count ?? 0}`, `Рейтинг: ${item.score ?? 0}`, ...(item.tags || []).slice(0, 3)].join(' · '),
+          domain: 'ru.stackoverflow.com',
+        }));
+        res.json({query: q, engine, results, blockedAds: 0, adblockActive, directUrl});
+        return;
+      }
+
+      // DuckDuckGo (plus instant preview fallback for Yandex/Google)
+      let results: Array<{title: string; url: string; snippet: string; domain: string}> = [];
       let blockedAds = 0;
 
-      if (engine === 'mojeek') {
-        const {html} = await safeFetchHtml(`https://www.mojeek.com/search?q=${encodeURIComponent(q)}`);
-        const $ = cheerio.load(html);
-        $('ul.results-standard > li').each((_, el) => {
-          const $el = $(el);
-          const $link = $el.find('a.ob').first();
-          const title = $link.text().replace(/\s+/g, ' ').trim();
-          const href = $link.attr('href') || '';
-          const snippet = $el.find('p.s').first().text().replace(/\s+/g, ' ').trim();
-          if (!href.startsWith('http://') && !href.startsWith('https://')) return;
-          let domain = href;
-          try {
-            domain = new URL(href).hostname.replace(/^www\./, '');
-          } catch {
-            // ignore
-          }
-          if (title && results.length < 12) results.push({title, url: href, snippet, domain});
-        });
-      } else if (engine === 'brave') {
-        const {html} = await safeFetchHtml(`https://search.brave.com/search?q=${encodeURIComponent(q)}&source=web`);
-        const $ = cheerio.load(html);
-        $('.snippet[data-type="web"]').each((_, el) => {
-          const $el = $(el);
-          const $link = $el.find('a[href^="http"]').first();
-          const href = $link.attr('href') || '';
-          const title = ($el.find('.title').first().text() || $link.text()).replace(/\s+/g, ' ').trim();
-          const snippet = $el.find('.snippet-description').first().text().replace(/\s+/g, ' ').trim();
-          if (!href.startsWith('http://') && !href.startsWith('https://')) return;
-          let domain = href;
-          try {
-            domain = new URL(href).hostname.replace(/^www\./, '');
-          } catch {
-            // ignore
-          }
-          if (title && results.length < 12) results.push({title, url: href, snippet, domain});
-        });
-      } else {
+      try {
         const {html} = await safeFetchHtml(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}&kl=ru-ru`);
         const $ = cheerio.load(html);
         $('.result').each((_, el) => {
@@ -348,7 +341,6 @@ async function createServer() {
           const title = $link.text().replace(/\s+/g, ' ').trim();
           let href = $link.attr('href') || '';
           const snippet = $el.find('.result__snippet').first().text().replace(/\s+/g, ' ').trim();
-
           if (href.includes('uddg=')) {
             try {
               const parsed = new URL(href.startsWith('//') ? `https:${href}` : href);
@@ -359,18 +351,25 @@ async function createServer() {
             }
           }
           if (!href.startsWith('http://') && !href.startsWith('https://')) return;
-
           let domain = href;
           try {
             domain = new URL(href).hostname.replace(/^www\./, '');
           } catch {
             // ignore
           }
-
-          if (title && results.length < 12) {
-            results.push({title, url: href, snippet, domain});
-          }
+          if (title && results.length < 12) results.push({title, url: href, snippet, domain});
         });
+      } catch {
+        // fallback below
+      }
+
+      if (results.length === 0) {
+        const [wikiRes, dictRes] = await Promise.allSettled([
+          searchMediaWiki('ru.wikipedia.org'),
+          searchMediaWiki('ru.wiktionary.org'),
+        ]);
+        if (wikiRes.status === 'fulfilled') results.push(...wikiRes.value.slice(0, 6));
+        if (dictRes.status === 'fulfilled') results.push(...dictRes.value.slice(0, 4));
       }
 
       res.json({
@@ -380,6 +379,10 @@ async function createServer() {
         blockedAds,
         adblockActive,
         directUrl,
+        error:
+          engine === 'yandex' || engine === 'google'
+            ? `Прямая выдача ${engine === 'yandex' ? 'Яндекса' : 'Google'} защищена капчей. Откройте её по кнопке ниже или смотрите быстрые результаты без рекламы.`
+            : undefined,
       });
     } catch {
       res.status(502).json({

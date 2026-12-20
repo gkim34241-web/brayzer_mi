@@ -1,6 +1,30 @@
 import type {LoadedPage, SearchEngineId, SearchResult, SearchState} from '../types';
 import {getSearchEngineMeta} from '../data/presets';
 
+interface CapacitorHttpPlugin {
+  get: (opts: {
+    url: string;
+    headers?: Record<string, string>;
+    responseType?: 'text' | 'json';
+    connectTimeout?: number;
+    readTimeout?: number;
+  }) => Promise<{status: number; data: unknown}>;
+}
+
+function getCapacitorHttp(): CapacitorHttpPlugin | null {
+  if (typeof window === 'undefined') return null;
+  const cap = (
+    window as unknown as {
+      Capacitor?: {
+        isNativePlatform?: () => boolean;
+        Plugins?: {CapacitorHttp?: CapacitorHttpPlugin};
+      };
+    }
+  ).Capacitor;
+  if (!cap?.isNativePlatform?.()) return null;
+  return cap.Plugins?.CapacitorHttp || null;
+}
+
 function stripHtmlTags(raw: string): string {
   if (!raw) return '';
   try {
@@ -27,97 +51,205 @@ export function resolveApiUrl(path: string, customApiBase: string): string {
   return path;
 }
 
-async function fetchJsonWithTimeout<T>(url: string, init?: RequestInit, timeoutMs = 8000): Promise<T> {
+async function smartGetText(url: string, headers?: Record<string, string>): Promise<string> {
+  const capHttp = getCapacitorHttp();
+  if (capHttp) {
+    const resp = await capHttp.get({
+      url,
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Linux; Android 11; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+        'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.7',
+        ...headers,
+      },
+      responseType: 'text',
+      connectTimeout: 8000,
+      readTimeout: 8000,
+    });
+    if (resp.status >= 400) throw new Error(`HTTP ${resp.status}`);
+    return typeof resp.data === 'string' ? resp.data : JSON.stringify(resp.data);
+  }
+
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const timer = window.setTimeout(() => controller.abort(), 8000);
   try {
-    const resp = await fetch(url, {...init, signal: controller.signal});
-    const ct = (resp.headers.get('content-type') || '').toLowerCase();
-    if (!resp.ok || !ct.includes('application/json')) {
-      throw new Error(`HTTP ${resp.status}`);
-    }
+    const resp = await fetch(url, {headers, signal: controller.signal});
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    return await resp.text();
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function smartGetJson<T>(url: string, headers?: Record<string, string>): Promise<T> {
+  const capHttp = getCapacitorHttp();
+  if (capHttp) {
+    const resp = await capHttp.get({
+      url,
+      headers: {Accept: 'application/json', ...headers},
+      responseType: 'json',
+      connectTimeout: 8000,
+      readTimeout: 8000,
+    });
+    if (resp.status >= 400) throw new Error(`HTTP ${resp.status}`);
+    if (typeof resp.data === 'string') return JSON.parse(resp.data) as T;
+    return resp.data as T;
+  }
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 8000);
+  try {
+    const resp = await fetch(url, {headers, signal: controller.signal});
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     return (await resp.json()) as T;
   } finally {
     window.clearTimeout(timer);
   }
 }
 
-async function searchWikipediaDirect(query: string): Promise<SearchResult[]> {
+function hostOf(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./, '');
+  } catch {
+    return rawUrl;
+  }
+}
+
+async function searchMediaWikiDirect(
+  host: 'ru.wikipedia.org' | 'ru.wiktionary.org',
+  query: string,
+): Promise<SearchResult[]> {
   const apiUrl =
-    `https://ru.wikipedia.org/w/api.php?action=query&list=search` +
+    `https://${host}/w/api.php?action=query&list=search` +
     `&srsearch=${encodeURIComponent(query)}&utf8=1&format=json&origin=*&srlimit=10`;
-  const json = await fetchJsonWithTimeout<{
+  const json = await smartGetJson<{
     query?: {search?: Array<{title: string; snippet?: string}>};
   }>(apiUrl);
-  const items = json.query?.search || [];
-  return items.map((item) => ({
+  return (json.query?.search || []).map((item) => ({
     title: item.title,
-    url: `https://ru.wikipedia.org/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`,
+    url: `https://${host}/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`,
     snippet: stripHtmlTags(item.snippet || ''),
-    domain: 'ru.wikipedia.org',
+    domain: host,
   }));
 }
 
-interface DdgTopic {
-  FirstURL?: string;
-  Text?: string;
-  Topics?: DdgTopic[];
+async function searchGitHubDirect(query: string): Promise<SearchResult[]> {
+  const apiUrl = `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&per_page=10`;
+  const json = await smartGetJson<{
+    items?: Array<{
+      full_name: string;
+      html_url: string;
+      description?: string | null;
+      stargazers_count?: number;
+      language?: string | null;
+    }>;
+  }>(apiUrl, {Accept: 'application/vnd.github+json'});
+  return (json.items || []).map((repo) => ({
+    title: repo.full_name,
+    url: repo.html_url,
+    snippet: [repo.description || 'Без описания', repo.language, repo.stargazers_count ? `★ ${repo.stargazers_count}` : '']
+      .filter(Boolean)
+      .join(' · '),
+    domain: 'github.com',
+  }));
+}
+
+async function searchStackOverflowDirect(query: string): Promise<SearchResult[]> {
+  const apiUrl =
+    `https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance` +
+    `&q=${encodeURIComponent(query)}&site=ru.stackoverflow&pagesize=10`;
+  const json = await smartGetJson<{
+    items?: Array<{
+      title: string;
+      link: string;
+      answer_count?: number;
+      score?: number;
+      tags?: string[];
+    }>;
+  }>(apiUrl);
+  return (json.items || []).map((item) => ({
+    title: stripHtmlTags(item.title),
+    url: item.link,
+    snippet: [
+      `Ответов: ${item.answer_count ?? 0}`,
+      `Рейтинг: ${item.score ?? 0}`,
+      ...(item.tags || []).slice(0, 3),
+    ].join(' · '),
+    domain: 'ru.stackoverflow.com',
+  }));
+}
+
+async function searchDuckDuckGoHtmlNative(
+  query: string,
+): Promise<{results: SearchResult[]; blockedAds: number}> {
+  const html = await smartGetText(
+    `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}&kl=ru-ru`,
+  );
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const results: SearchResult[] = [];
+  let blockedAds = 0;
+
+  doc.querySelectorAll('.result').forEach((el) => {
+    if (el.classList.contains('result--ad') || el.querySelector('.badge--ad')) {
+      blockedAds += 1;
+      return;
+    }
+    const link = el.querySelector('a.result__a');
+    if (!link) return;
+    const title = (link.textContent || '').replace(/\s+/g, ' ').trim();
+    let href = link.getAttribute('href') || '';
+    const snippet = (el.querySelector('.result__snippet')?.textContent || '').replace(/\s+/g, ' ').trim();
+
+    if (href.includes('uddg=')) {
+      try {
+        const parsed = new URL(href.startsWith('//') ? `https:${href}` : href);
+        const real = parsed.searchParams.get('uddg');
+        if (real) href = real;
+      } catch {
+        // ignore
+      }
+    }
+    if (!href.startsWith('http://') && !href.startsWith('https://')) return;
+    if (title && results.length < 12) {
+      results.push({title, url: href, snippet, domain: hostOf(href)});
+    }
+  });
+
+  return {results, blockedAds};
 }
 
 async function searchDuckDuckGoInstantDirect(query: string): Promise<SearchResult[]> {
   const apiUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_redirect=1&no_html=1&kl=ru-ru`;
-  const json = await fetchJsonWithTimeout<{
+  const json = await smartGetJson<{
     Heading?: string;
     AbstractText?: string;
     AbstractURL?: string;
-    RelatedTopics?: DdgTopic[];
+    RelatedTopics?: Array<{FirstURL?: string; Text?: string}>;
   }>(apiUrl);
-
-  const results: SearchResult[] = [];
+  const out: SearchResult[] = [];
   if (json.AbstractURL && json.AbstractText) {
-    let domain = json.AbstractURL;
-    try {
-      domain = new URL(json.AbstractURL).hostname.replace(/^www\./, '');
-    } catch {
-      // ignore
-    }
-    results.push({
+    out.push({
       title: json.Heading || query,
       url: json.AbstractURL,
       snippet: json.AbstractText.slice(0, 240),
-      domain,
+      domain: hostOf(json.AbstractURL),
     });
   }
-
-  const pushTopic = (topic: DdgTopic) => {
-    if (topic.FirstURL && topic.Text && results.length < 10) {
-      let domain = topic.FirstURL;
-      try {
-        domain = new URL(topic.FirstURL).hostname.replace(/^www\./, '');
-      } catch {
-        // ignore
-      }
-      results.push({
-        title: topic.Text.split(' - ')[0].slice(0, 120),
-        url: topic.FirstURL,
-        snippet: topic.Text.slice(0, 220),
-        domain,
+  for (const t of json.RelatedTopics || []) {
+    if (t.FirstURL && t.Text && out.length < 10) {
+      out.push({
+        title: t.Text.split(' - ')[0].slice(0, 120),
+        url: t.FirstURL,
+        snippet: t.Text.slice(0, 220),
+        domain: hostOf(t.FirstURL),
       });
     }
-    if (Array.isArray(topic.Topics)) {
-      topic.Topics.forEach(pushTopic);
-    }
-  };
-
-  if (Array.isArray(json.RelatedTopics)) {
-    json.RelatedTopics.forEach(pushTopic);
   }
-  return results;
+  return out;
 }
 
 /**
- * Direct CORS-enabled search used automatically inside the standalone Android APK
- * (or when the optional proxy backend isn't reachable).
+ * Direct client-side search (uses native CapacitorHttp inside Android APK to bypass CORS).
  */
 export async function searchDirectClient(
   query: string,
@@ -126,64 +258,73 @@ export async function searchDirectClient(
   const meta = getSearchEngineMeta(engine);
   const directUrl = meta.directUrl(query);
 
-  // If user chose Yandex or Google without proxy, return direct open link immediately
-  if (engine === 'yandex' || engine === 'google') {
-    let wikiFallback: SearchResult[] = [];
-    try {
-      wikiFallback = await searchWikipediaDirect(query);
-    } catch {
-      // ignore optional fallback error
-    }
-    return {
-      query,
-      engine,
-      results: wikiFallback,
-      blockedAds: 0,
-      directUrl,
-      error:
-        wikiFallback.length > 0
-          ? undefined
-          : `Нажмите кнопку ниже, чтобы открыть выдачу ${meta.label} напрямую.`,
-    };
-  }
-
-  // Try selected engine directly via CORS-friendly JSON APIs
   try {
     if (engine === 'wikipedia') {
-      const results = await searchWikipediaDirect(query);
+      const results = await searchMediaWikiDirect('ru.wikipedia.org', query);
       return {query, engine, results, blockedAds: 0, directUrl};
     }
 
-    const [ddgSettled, wikiSettled] = await Promise.allSettled([
-      searchDuckDuckGoInstantDirect(query),
-      searchWikipediaDirect(query),
-    ]);
+    if (engine === 'wiktionary') {
+      const results = await searchMediaWikiDirect('ru.wiktionary.org', query);
+      return {query, engine, results, blockedAds: 0, directUrl};
+    }
 
-    const merged: SearchResult[] = [];
-    const seen = new Set<string>();
-    const addUnique = (list: SearchResult[]) => {
-      for (const item of list) {
-        if (!seen.has(item.url) && merged.length < 12) {
-          seen.add(item.url);
-          merged.push(item);
-        }
+    if (engine === 'github') {
+      const results = await searchGitHubDirect(query);
+      return {query, engine, results, blockedAds: 0, directUrl};
+    }
+
+    if (engine === 'stackoverflow') {
+      const results = await searchStackOverflowDirect(query);
+      return {query, engine, results, blockedAds: 0, directUrl};
+    }
+
+    // For DuckDuckGo, Yandex, Google: try native DuckDuckGo HTML (via CapacitorHttp on APK), then merge reliable CORS fallbacks
+    let results: SearchResult[] = [];
+    let blockedAds = 0;
+
+    if (getCapacitorHttp()) {
+      try {
+        const ddg = await searchDuckDuckGoHtmlNative(query);
+        results = ddg.results;
+        blockedAds = ddg.blockedAds;
+      } catch {
+        // fall through to API fallbacks
       }
-    };
+    }
 
-    if (ddgSettled.status === 'fulfilled') addUnique(ddgSettled.value);
-    if (wikiSettled.status === 'fulfilled') addUnique(wikiSettled.value);
-
-    if (merged.length > 0) {
-      return {query, engine, results: merged, blockedAds: 0, directUrl};
+    if (results.length === 0) {
+      const [ddgInst, wiki, dict] = await Promise.allSettled([
+        searchDuckDuckGoInstantDirect(query),
+        searchMediaWikiDirect('ru.wikipedia.org', query),
+        searchMediaWikiDirect('ru.wiktionary.org', query),
+      ]);
+      const seen = new Set<string>();
+      const pushList = (list: SearchResult[]) => {
+        for (const item of list) {
+          if (!seen.has(item.url) && results.length < 12) {
+            seen.add(item.url);
+            results.push(item);
+          }
+        }
+      };
+      if (ddgInst.status === 'fulfilled') pushList(ddgInst.value);
+      if (wiki.status === 'fulfilled') pushList(wiki.value);
+      if (dict.status === 'fulfilled') pushList(dict.value);
     }
 
     return {
       query,
       engine,
-      results: [],
-      blockedAds: 0,
+      results,
+      blockedAds,
       directUrl,
-      error: `Нажмите кнопку ниже, чтобы открыть полную выдачу ${meta.label}.`,
+      error:
+        engine === 'yandex' || engine === 'google'
+          ? `Нажмите кнопку ниже, чтобы открыть оригинальную выдачу ${meta.label} напрямую (ниже показаны быстрые результаты без рекламы).`
+          : results.length === 0
+            ? `Откройте выдачу ${meta.label} напрямую по кнопке ниже.`
+            : undefined,
     };
   } catch {
     return {
@@ -192,28 +333,29 @@ export async function searchDirectClient(
       results: [],
       blockedAds: 0,
       directUrl,
-      error: `Сервер поиска недоступен напрямую. Откройте запрос в ${meta.label} по кнопке ниже.`,
+      error: `Не удалось получить выдачу. Откройте ${meta.label} напрямую по кнопке ниже.`,
     };
   }
 }
 
 /**
- * Direct CORS-enabled Wikipedia article loader for standalone Android APK mode.
+ * Direct CORS-enabled Wikipedia / Wiktionary article loader for standalone Android APK mode.
  */
 export async function fetchWikipediaPageDirect(url: string): Promise<LoadedPage | null> {
   try {
     const parsed = new URL(url);
-    const match = parsed.hostname.match(/^([a-z-]+)\.wikipedia\.org$/i);
+    const match = parsed.hostname.match(/^([a-z-]+)\.(wikipedia|wiktionary)\.org$/i);
     if (!match || !parsed.pathname.startsWith('/wiki/')) return null;
 
     const lang = match[1].toLowerCase();
+    const project = match[2].toLowerCase();
     const rawTitle = decodeURIComponent(parsed.pathname.slice('/wiki/'.length));
     const apiUrl =
-      `https://${lang}.wikipedia.org/w/api.php?action=query&prop=extracts|pageimages` +
+      `https://${lang}.${project}.org/w/api.php?action=query&prop=extracts|pageimages` +
       `&explaintext=1&exsectionformat=plain&titles=${encodeURIComponent(rawTitle)}` +
       `&format=json&origin=*&pithumbsize=640`;
 
-    const json = await fetchJsonWithTimeout<{
+    const json = await smartGetJson<{
       query?: {
         pages?: Record<
           string,
@@ -222,8 +364,7 @@ export async function fetchWikipediaPageDirect(url: string): Promise<LoadedPage 
       };
     }>(apiUrl);
 
-    const pages = Object.values(json.query?.pages || {});
-    const page = pages[0];
+    const page = Object.values(json.query?.pages || {})[0];
     if (!page || page.missing || !page.extract) return null;
 
     const title = page.title || rawTitle.replace(/_/g, ' ');
@@ -242,23 +383,15 @@ export async function fetchWikipediaPageDirect(url: string): Promise<LoadedPage 
     }
 
     const words = lines.join(' ').split(/\s+/).filter(Boolean).length;
-    const escapedTitle = title
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
+    const escHtml = (s: string) =>
+      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const bodyHtml = blocks
-      .map((b) => {
-        const esc = b.text
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;');
-        return b.type === 'heading' ? `<h2>${esc}</h2>` : `<p>${esc}</p>`;
-      })
+      .map((b) => (b.type === 'heading' ? `<h2>${escHtml(b.text)}</h2>` : `<p>${escHtml(b.text)}</p>`))
       .join('\n');
 
     const imgUrl = page.thumbnail?.source || '';
     const imgHtml = imgUrl
-      ? `<img src="${imgUrl.replace(/"/g, '&quot;')}" alt="${escapedTitle}" referrerpolicy="no-referrer" style="max-width:100%;border-radius:12px;margin:12px 0;" />`
+      ? `<img src="${imgUrl.replace(/"/g, '&quot;')}" alt="${escHtml(title)}" referrerpolicy="no-referrer" style="max-width:100%;border-radius:12px;margin:12px 0;" />`
       : '';
 
     const html = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><style>
@@ -266,7 +399,7 @@ export async function fetchWikipediaPageDirect(url: string): Promise<LoadedPage 
       h1,h2{color:#fff;font-family:system-ui,sans-serif}
       h2{margin-top:22px;color:#00f0ff;font-size:18px}
       p{margin:10px 0;font-size:15px}
-    </style></head><body><h1>${escapedTitle}</h1>${imgHtml}${bodyHtml}</body></html>`;
+    </style></head><body><h1>${escHtml(title)}</h1>${imgHtml}${bodyHtml}</body></html>`;
 
     return {
       title,
@@ -280,7 +413,7 @@ export async function fetchWikipediaPageDirect(url: string): Promise<LoadedPage 
       isHttps: true,
       reader: {
         title,
-        byline: `${lang.toUpperCase()} Wikipedia`,
+        byline: `${lang.toUpperCase()} ${project}`,
         readingMinutes: Math.max(1, Math.round(words / 200)),
         blocks,
       },

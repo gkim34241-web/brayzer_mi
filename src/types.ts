@@ -2,7 +2,14 @@ export type FilterCategory = 'ads' | 'trackers' | 'popups' | 'miners' | 'cookies
 export type ProtectionLevel = 'basic' | 'strict' | 'max';
 export type AccentTheme = 'cyan' | 'magenta' | 'amber' | 'matrix' | 'crimson' | 'violet';
 export type ReaderTheme = 'cyber' | 'original';
-export type SearchEngineId = 'duckduckgo' | 'wikipedia' | 'mojeek' | 'brave' | 'yandex' | 'google';
+export type SearchEngineId =
+  | 'duckduckgo'
+  | 'wikipedia'
+  | 'wiktionary'
+  | 'stackoverflow'
+  | 'github'
+  | 'yandex'
+  | 'google';
 
 export interface BlockedEntry {
   id: string;
