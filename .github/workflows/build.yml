@@ -69,7 +69,18 @@ jobs:
           java-version: 21
 
       - name: Настройка Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            { yes || true; } | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          else
+            echo "sdkmanager not found at $SDKMANAGER" >&2
+            exit 1
+          fi
 
       - name: Загрузка собранного dist
         uses: actions/download-artifact@v4
@@ -90,6 +101,7 @@ jobs:
         run: |
           npx cap add android
           npx cap sync android
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
           if [ -f public/pwa-512x512.png ]; then
             for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
               dir="android/app/src/main/res/mipmap-$density"
