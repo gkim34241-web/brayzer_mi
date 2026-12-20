@@ -205,6 +205,7 @@ async function createServer() {
       categories,
       customRules,
       readerTheme: req.body?.readerTheme === 'original' ? 'original' : 'cyber',
+      blockImages: Boolean(req.body?.blockImages ?? false),
     };
 
     try {
@@ -217,67 +218,177 @@ async function createServer() {
     }
   });
 
-  // Live ad-free web search via DuckDuckGo HTML
+  // Multi-engine ad-free web search
   app.get('/api/search', async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 200) : '';
+    const rawEngine = typeof req.query.engine === 'string' ? req.query.engine : 'duckduckgo';
+    const engine = ['duckduckgo', 'wikipedia', 'mojeek', 'brave', 'yandex', 'google'].includes(rawEngine)
+      ? rawEngine
+      : 'duckduckgo';
     if (!q) {
       res.status(400).json({error: 'Введите поисковый запрос.'});
       return;
     }
 
-    const searchUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}&kl=ru-ru`;
+    const directUrls: Record<string, string> = {
+      duckduckgo: `https://duckduckgo.com/?q=${encodeURIComponent(q)}`,
+      wikipedia: `https://ru.wikipedia.org/w/index.php?search=${encodeURIComponent(q)}`,
+      brave: `https://search.brave.com/search?q=${encodeURIComponent(q)}`,
+      mojeek: `https://www.mojeek.com/search?q=${encodeURIComponent(q)}`,
+      yandex: `https://yandex.ru/search/?text=${encodeURIComponent(q)}`,
+      google: `https://www.google.com/search?q=${encodeURIComponent(q)}`,
+    };
+    const directUrl = directUrls[engine];
+    const adblockActive = parseBool(req.query.adblock, true);
+
+    // Engines with strict server-side captchas return a clean direct link immediately
+    if (engine === 'yandex' || engine === 'google') {
+      res.json({
+        query: q,
+        engine,
+        results: [],
+        blockedAds: 0,
+        adblockActive,
+        directUrl,
+        error: `Прямой просмотр ${engine === 'yandex' ? 'Яндекса' : 'Google'} ограничен защитой от ботов. Нажмите кнопку ниже, чтобы открыть выдачу напрямую, или переключитесь на DuckDuckGo / Википедию.`,
+      });
+      return;
+    }
+
+    // Fast official MediaWiki JSON API for Wikipedia RU (ultra-lightweight for 2 GB RAM)
+    if (engine === 'wikipedia') {
+      const apiUrl = `https://ru.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&utf8=1&format=json&srlimit=10`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+      try {
+        const resp = await fetch(apiUrl, {
+          signal: controller.signal,
+          headers: {'User-Agent': 'VoltNetBrowser/1.0 (https://voltnet.local)'},
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const json = (await resp.json()) as {
+          query?: {search?: Array<{title: string; snippet?: string; pageid: number}>};
+        };
+        const items = json.query?.search || [];
+        const results = items.map((item) => {
+          const cleanSnippet = cheerio.load(item.snippet || '').text().replace(/\s+/g, ' ').trim();
+          return {
+            title: item.title,
+            url: `https://ru.wikipedia.org/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`,
+            snippet: cleanSnippet,
+            domain: 'ru.wikipedia.org',
+          };
+        });
+        res.json({query: q, engine, results, blockedAds: 0, adblockActive, directUrl});
+      } catch {
+        res.status(502).json({
+          query: q,
+          engine,
+          results: [],
+          blockedAds: 0,
+          directUrl,
+          error: 'Не удалось связаться с Википедией. Попробуйте DuckDuckGo или откройте напрямую.',
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      return;
+    }
+
     try {
-      const {html} = await safeFetchHtml(searchUrl);
-      const $ = cheerio.load(html);
       const results: Array<{title: string; url: string; snippet: string; domain: string}> = [];
       let blockedAds = 0;
 
-      $('.result').each((_, el) => {
-        const $el = $(el);
-        if ($el.hasClass('result--ad') || $el.find('.badge--ad').length > 0) {
-          blockedAds += 1;
-          return;
-        }
-        const $link = $el.find('a.result__a').first();
-        const title = $link.text().replace(/\s+/g, ' ').trim();
-        let href = $link.attr('href') || '';
-        const snippet = $el.find('.result__snippet').first().text().replace(/\s+/g, ' ').trim();
-
-        if (href.includes('uddg=')) {
+      if (engine === 'mojeek') {
+        const {html} = await safeFetchHtml(`https://www.mojeek.com/search?q=${encodeURIComponent(q)}`);
+        const $ = cheerio.load(html);
+        $('ul.results-standard > li').each((_, el) => {
+          const $el = $(el);
+          const $link = $el.find('a.ob').first();
+          const title = $link.text().replace(/\s+/g, ' ').trim();
+          const href = $link.attr('href') || '';
+          const snippet = $el.find('p.s').first().text().replace(/\s+/g, ' ').trim();
+          if (!href.startsWith('http://') && !href.startsWith('https://')) return;
+          let domain = href;
           try {
-            const parsed = new URL(href.startsWith('//') ? `https:${href}` : href);
-            const real = parsed.searchParams.get('uddg');
-            if (real) href = real;
+            domain = new URL(href).hostname.replace(/^www\./, '');
           } catch {
             // ignore
           }
-        }
-        if (!href.startsWith('http://') && !href.startsWith('https://')) return;
+          if (title && results.length < 12) results.push({title, url: href, snippet, domain});
+        });
+      } else if (engine === 'brave') {
+        const {html} = await safeFetchHtml(`https://search.brave.com/search?q=${encodeURIComponent(q)}&source=web`);
+        const $ = cheerio.load(html);
+        $('.snippet[data-type="web"]').each((_, el) => {
+          const $el = $(el);
+          const $link = $el.find('a[href^="http"]').first();
+          const href = $link.attr('href') || '';
+          const title = ($el.find('.title').first().text() || $link.text()).replace(/\s+/g, ' ').trim();
+          const snippet = $el.find('.snippet-description').first().text().replace(/\s+/g, ' ').trim();
+          if (!href.startsWith('http://') && !href.startsWith('https://')) return;
+          let domain = href;
+          try {
+            domain = new URL(href).hostname.replace(/^www\./, '');
+          } catch {
+            // ignore
+          }
+          if (title && results.length < 12) results.push({title, url: href, snippet, domain});
+        });
+      } else {
+        const {html} = await safeFetchHtml(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}&kl=ru-ru`);
+        const $ = cheerio.load(html);
+        $('.result').each((_, el) => {
+          const $el = $(el);
+          if ($el.hasClass('result--ad') || $el.find('.badge--ad').length > 0) {
+            blockedAds += 1;
+            return;
+          }
+          const $link = $el.find('a.result__a').first();
+          const title = $link.text().replace(/\s+/g, ' ').trim();
+          let href = $link.attr('href') || '';
+          const snippet = $el.find('.result__snippet').first().text().replace(/\s+/g, ' ').trim();
 
-        let domain = '';
-        try {
-          domain = new URL(href).hostname.replace(/^www\./, '');
-        } catch {
-          domain = href;
-        }
+          if (href.includes('uddg=')) {
+            try {
+              const parsed = new URL(href.startsWith('//') ? `https:${href}` : href);
+              const real = parsed.searchParams.get('uddg');
+              if (real) href = real;
+            } catch {
+              // ignore
+            }
+          }
+          if (!href.startsWith('http://') && !href.startsWith('https://')) return;
 
-        if (title && results.length < 12) {
-          results.push({title, url: href, snippet, domain});
-        }
-      });
+          let domain = href;
+          try {
+            domain = new URL(href).hostname.replace(/^www\./, '');
+          } catch {
+            // ignore
+          }
+
+          if (title && results.length < 12) {
+            results.push({title, url: href, snippet, domain});
+          }
+        });
+      }
 
       res.json({
         query: q,
+        engine,
         results,
         blockedAds,
-        adblockActive: parseBool(req.query.adblock, true),
+        adblockActive,
+        directUrl,
       });
     } catch {
       res.status(502).json({
         query: q,
+        engine,
         results: [],
         blockedAds: 0,
-        error: 'Поиск временно недоступен. Попробуйте открыть сайт по прямому адресу.',
+        directUrl,
+        error: 'Поиск временно недоступен. Попробуйте другой поисковик или откройте выдачу напрямую.',
       });
     }
   });

@@ -6,6 +6,7 @@ import {
   BookOpen,
   Download,
   EyeOff,
+  Gamepad2,
   Home,
   Lock,
   Menu,
@@ -25,8 +26,10 @@ import type {
   FilterCategory,
   HistoryItem,
   LoadedPage,
+  PerformanceSettings,
   ProtectionLevel,
   ReaderTheme,
+  SearchEngineId,
   TotalShieldStats,
 } from './types';
 import {
@@ -34,6 +37,7 @@ import {
   ADTEST_URL,
   DEFAULT_ADBLOCK_SETTINGS,
   DEFAULT_BOOKMARKS,
+  DEFAULT_PERFORMANCE_SETTINGS,
   extractHost,
   INITIAL_SHIELD_STATS,
   NEWTAB_URL,
@@ -52,6 +56,7 @@ const STORAGE_KEYS = {
   settings: 'voltnet_adblock_v1',
   stats: 'voltnet_stats_v1',
   accent: 'voltnet_accent_v1',
+  perf: 'voltnet_perf_v1',
 };
 
 function readJson<T>(key: string, fallback: T): T {
@@ -81,6 +86,8 @@ function createTab(url = NEWTAB_URL, incognito = false): BrowserTab {
     savedKb: 0,
     savedMs: 0,
     readerMode: false,
+    hibernated: false,
+    lastActiveAt: Date.now(),
   };
 }
 
@@ -108,17 +115,32 @@ export default function App() {
   const [history, setHistory] = useState<HistoryItem[]>(() =>
     readJson<HistoryItem[]>(STORAGE_KEYS.history, []),
   );
-  const [adblock, setAdblock] = useState<AdBlockSettings>(() =>
-    readJson<AdBlockSettings>(STORAGE_KEYS.settings, DEFAULT_ADBLOCK_SETTINGS),
-  );
+  const [adblock, setAdblock] = useState<AdBlockSettings>(() => ({
+    ...DEFAULT_ADBLOCK_SETTINGS,
+    ...readJson<Partial<AdBlockSettings>>(STORAGE_KEYS.settings, {}),
+  }));
+  const [performance, setPerformance] = useState<PerformanceSettings>(() => ({
+    ...DEFAULT_PERFORMANCE_SETTINGS,
+    ...readJson<Partial<PerformanceSettings>>(STORAGE_KEYS.perf, {}),
+  }));
   const [stats, setStats] = useState<TotalShieldStats>(() =>
     readJson<TotalShieldStats>(STORAGE_KEYS.stats, INITIAL_SHIELD_STATS),
   );
   const [accentTheme, setAccentTheme] = useState<AccentTheme>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.accent);
-    if (saved === 'cyan' || saved === 'magenta' || saved === 'amber') return saved;
+    if (
+      saved === 'cyan' ||
+      saved === 'magenta' ||
+      saved === 'amber' ||
+      saved === 'matrix' ||
+      saved === 'crimson' ||
+      saved === 'violet'
+    ) {
+      return saved;
+    }
     return 'cyan';
   });
+  const [fps, setFps] = useState<number>(60);
 
   const [omniboxValue, setOmniboxValue] = useState('');
   const [omniboxFocused, setOmniboxFocused] = useState(false);
@@ -137,7 +159,12 @@ export default function App() {
     [tabs, activeTabId],
   );
 
-  // Sync neon accent theme onto document root
+  const sleepingTabsCount = useMemo(
+    () => tabs.filter((t) => t.hibernated).length,
+    [tabs],
+  );
+
+  // Sync neon accent theme & 2 GB RAM lite mode onto document root
   useEffect(() => {
     document.documentElement.setAttribute('data-accent', accentTheme);
     try {
@@ -146,6 +173,34 @@ export default function App() {
       // ignore storage quota errors
     }
   }, [accentTheme]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-lite', performance.liteMode ? 'true' : 'false');
+    try {
+      localStorage.setItem(STORAGE_KEYS.perf, JSON.stringify(performance));
+    } catch {
+      // ignore
+    }
+  }, [performance]);
+
+  // Real FPS meter when Gamer Mode + showFps are both enabled
+  useEffect(() => {
+    if (!performance.gamerMode || !performance.showFps) return;
+    let rafId = 0;
+    let frames = 0;
+    let lastTime = window.performance.now();
+    const tick = (now: number) => {
+      frames += 1;
+      if (now - lastTime >= 1000) {
+        setFps(Math.round((frames * 1000) / (now - lastTime)));
+        frames = 0;
+        lastTime = now;
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [performance.gamerMode, performance.showFps]);
 
   // Persist user data locally
   useEffect(() => {
@@ -240,10 +295,17 @@ export default function App() {
   }, []);
 
   const loadUrlIntoTab = useCallback(
-    async (tabId: string, url: string, optionsOverride?: AdBlockSettings, pushHistory = true) => {
+    async (
+      tabId: string,
+      url: string,
+      optionsOverride?: AdBlockSettings,
+      pushHistory = true,
+      engineOverride?: SearchEngineId,
+    ) => {
       const targetTab = tabs.find((t) => t.id === tabId);
       const isIncognito = targetTab?.incognito ?? false;
       const effectiveSettings = optionsOverride || adblock;
+      const effectiveEngine = engineOverride || performance.searchEngine;
       const host = extractHost(url);
       const hostEnabled =
         effectiveSettings.enabled && !effectiveSettings.disabledHosts.includes(host);
@@ -297,7 +359,7 @@ export default function App() {
         return;
       }
 
-      // Live Ad-Free Search
+      // Live Ad-Free Multi-Engine Search
       if (url.startsWith(SEARCH_PREFIX)) {
         const q = decodeURIComponent(url.slice(SEARCH_PREFIX.length));
         updateTab(tabId, (t) => ({
@@ -313,16 +375,20 @@ export default function App() {
           savedKb: 0,
           savedMs: 0,
           readerMode: false,
+          hibernated: false,
+          lastActiveAt: Date.now(),
         }));
 
         try {
           const resp = await fetch(
-            `/api/search?q=${encodeURIComponent(q)}&adblock=${effectiveSettings.enabled ? '1' : '0'}`,
+            `/api/search?q=${encodeURIComponent(q)}&engine=${encodeURIComponent(effectiveEngine)}&adblock=${effectiveSettings.enabled ? '1' : '0'}`,
           );
           const data = (await resp.json()) as {
             query: string;
+            engine?: SearchEngineId;
             results: Array<{title: string; url: string; snippet: string; domain: string}>;
             blockedAds: number;
+            directUrl?: string;
             error?: string;
           };
           const searchBlocked: BlockedEntry[] = Array.from({length: data.blockedAds || 0}, (_, i) => ({
@@ -335,10 +401,13 @@ export default function App() {
           updateTab(tabId, (t) => ({
             ...t,
             loading: false,
+            hibernated: false,
             searchData: {
               query: q,
+              engine: data.engine || effectiveEngine,
               results: data.results || [],
               blockedAds: data.blockedAds || 0,
+              directUrl: data.directUrl,
               error: data.error,
             },
             blocked: searchBlocked,
@@ -353,6 +422,7 @@ export default function App() {
             loading: false,
             searchData: {
               query: q,
+              engine: effectiveEngine,
               results: [],
               blockedAds: 0,
               error: 'Не удалось выполнить поиск. Проверьте подключение к сети.',
@@ -372,6 +442,8 @@ export default function App() {
         error: null,
         searchData: null,
         readerMode: false,
+        hibernated: false,
+        lastActiveAt: Date.now(),
       }));
 
       try {
@@ -385,6 +457,7 @@ export default function App() {
             categories: effectiveSettings.categories,
             customRules: effectiveSettings.customRules,
             readerTheme: effectiveSettings.readerTheme,
+            blockImages: effectiveSettings.blockImages,
           }),
         });
 
@@ -417,7 +490,7 @@ export default function App() {
         }));
       }
     },
-    [tabs, adblock, updateTab, recordBlockedStats, recordHistory],
+    [tabs, adblock, performance.searchEngine, updateTab, recordBlockedStats, recordHistory],
   );
 
   // Sync AdTest blocked log live when adblock settings change on that tab
@@ -492,9 +565,94 @@ export default function App() {
     void loadUrlIntoTab(activeTab.id, activeTab.url, undefined, false);
   };
 
+  const freeBackgroundRam = useCallback(
+    (keepTabId = activeTabId) => {
+      setTabs((prev) =>
+        prev.map((tab) => {
+          if (tab.id === keepTabId) return tab;
+          if (!tab.pageData && !tab.searchData) return tab;
+          return {
+            ...tab,
+            pageData: null,
+            searchData: null,
+            hibernated: true,
+          };
+        }),
+      );
+    },
+    [activeTabId],
+  );
+
+  const handleSelectTab = useCallback(
+    (id: string) => {
+      setActiveTabId(id);
+      const target = tabs.find((t) => t.id === id);
+      if (target) {
+        updateTab(id, (t) => ({...t, lastActiveAt: Date.now()}));
+        if (target.hibernated && target.url !== NEWTAB_URL) {
+          void loadUrlIntoTab(id, target.url, undefined, false);
+        }
+      }
+      if (performance.autoSleepTabs) {
+        setTabs((prev) => {
+          const heavy = prev
+            .filter((t) => t.id !== id && (t.pageData || t.searchData))
+            .sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+          const toSleep = new Set(heavy.slice(Math.max(0, performance.maxActiveTabs - 1)).map((t) => t.id));
+          if (toSleep.size === 0) return prev;
+          return prev.map((t) =>
+            toSleep.has(t.id) ? {...t, pageData: null, searchData: null, hibernated: true} : t,
+          );
+        });
+      }
+    },
+    [tabs, performance.autoSleepTabs, performance.maxActiveTabs, updateTab, loadUrlIntoTab],
+  );
+
+  const handleSearchWithEngine = useCallback(
+    (query: string, engine: SearchEngineId) => {
+      setPerformance((prev) => ({...prev, searchEngine: engine}));
+      const url = `${SEARCH_PREFIX}${encodeURIComponent(query)}`;
+      void loadUrlIntoTab(activeTab.id, url, undefined, false, engine);
+    },
+    [activeTab.id, loadUrlIntoTab],
+  );
+
+  const handleUpdatePerformance = useCallback(
+    (patch: Partial<PerformanceSettings>) => {
+      setPerformance((prev) => {
+        const next = {...prev, ...patch};
+        if (patch.gamerMode === true) {
+          freeBackgroundRam(activeTabId);
+        }
+        return next;
+      });
+    },
+    [freeBackgroundRam, activeTabId],
+  );
+
+  const handleToggleGamerMode = useCallback(() => {
+    handleUpdatePerformance({gamerMode: !performance.gamerMode});
+  }, [handleUpdatePerformance, performance.gamerMode]);
+
+  const handleToggleLiteMode = useCallback(() => {
+    handleUpdatePerformance({liteMode: !performance.liteMode});
+  }, [handleUpdatePerformance, performance.liteMode]);
+
   const handleNewTab = (incognito = false) => {
     const nextTab = createTab(NEWTAB_URL, incognito);
-    setTabs((prev) => [...prev, nextTab]);
+    setTabs((prev) => {
+      const updated = [...prev, nextTab];
+      if (!performance.autoSleepTabs) return updated;
+      const heavy = updated
+        .filter((t) => t.id !== nextTab.id && (t.pageData || t.searchData))
+        .sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+      const toSleep = new Set(heavy.slice(Math.max(0, performance.maxActiveTabs - 1)).map((t) => t.id));
+      if (toSleep.size === 0) return updated;
+      return updated.map((t) =>
+        toSleep.has(t.id) ? {...t, pageData: null, searchData: null, hibernated: true} : t,
+      );
+    });
     setActiveTabId(nextTab.id);
   };
 
@@ -605,6 +763,10 @@ export default function App() {
     updateAdBlockAndReload((prev) => ({...prev, readerTheme}));
   };
 
+  const handleToggleBlockImages = () => {
+    updateAdBlockAndReload((prev) => ({...prev, blockImages: !prev.blockImages}));
+  };
+
   const suggestions = useMemo(() => {
     if (!omniboxFocused) return [];
     const q = omniboxValue.trim().toLowerCase();
@@ -629,8 +791,12 @@ export default function App() {
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-slate-100">
-      {/* Desktop tab strip */}
-      <div className="hidden h-10 shrink-0 items-end gap-1 border-b border-[var(--border-subtle)] bg-[#05070c] px-2 pt-1 lg:flex">
+      {/* Desktop tab strip — collapses in Gamer Mode for max screen space */}
+      <div
+        className={`h-10 shrink-0 items-end gap-1 border-b border-[var(--border-subtle)] bg-[#05070c] px-2 pt-1 ${
+          performance.gamerMode ? 'hidden' : 'hidden lg:flex'
+        }`}
+      >
         <div className="flex min-w-0 flex-1 items-end gap-1 overflow-x-auto">
           {tabs.map((tab) => {
             const isActive = tab.id === activeTab.id;
@@ -645,11 +811,13 @@ export default function App() {
               >
                 <button
                   type="button"
-                  onClick={() => setActiveTabId(tab.id)}
+                  onClick={() => handleSelectTab(tab.id)}
                   className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                 >
                   {tab.incognito && <EyeOff className="h-3 w-3 shrink-0 text-[var(--accent-secondary)]" />}
-                  <span className="truncate">{tab.title || 'Новая вкладка'}</span>
+                  <span className={`truncate ${tab.hibernated ? 'opacity-60' : ''}`}>
+                    {tab.title || 'Новая вкладка'}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -840,6 +1008,21 @@ export default function App() {
             )}
           </button>
 
+          {/* Gamer mode quick toggle */}
+          <button
+            type="button"
+            onClick={handleToggleGamerMode}
+            aria-label="Переключить игровой режим"
+            title="Игровой режим"
+            className={`hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors hover:bg-white/5 sm:flex ${
+              performance.gamerMode
+                ? 'bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Gamepad2 className="h-5 w-5" />
+          </button>
+
           {/* Mobile reload */}
           <button
             type="button"
@@ -904,8 +1087,16 @@ export default function App() {
           bookmarks={bookmarks}
           stats={stats}
           settings={adblock}
+          performance={performance}
+          searchEngine={performance.searchEngine}
+          sleepingTabsCount={sleepingTabsCount}
           shieldActiveForHost={shieldActiveForHost}
           onNavigate={handleNavigate}
+          onSearchWithEngine={handleSearchWithEngine}
+          onSelectSearchEngine={(engine) => handleUpdatePerformance({searchEngine: engine})}
+          onToggleGamerMode={handleToggleGamerMode}
+          onToggleLiteMode={handleToggleLiteMode}
+          onFreeRam={() => freeBackgroundRam(activeTabId)}
           onReload={handleReload}
           onOpenShield={() => setShieldOpen(true)}
           onToggleHostShield={handleToggleHostShield}
@@ -915,6 +1106,13 @@ export default function App() {
           onAddBookmark={handleAddBookmark}
           onDeleteBookmark={handleDeleteBookmark}
         />
+
+        {/* Real measured FPS overlay only when Gamer Mode + FPS toggle are active */}
+        {performance.gamerMode && performance.showFps && (
+          <div className="pointer-events-none fixed right-3 top-16 z-40 rounded-lg border border-[var(--border-neon)] bg-[#07090f]/90 px-2.5 py-1 font-mono text-xs font-semibold tabular-nums text-[var(--accent-primary)] lg:top-14">
+            {fps} FPS
+          </div>
+        )}
       </main>
 
       {/* Mobile Android Thumb-Zone Bottom Navigation Bar */}
@@ -998,6 +1196,7 @@ export default function App() {
         onToggleCategory={handleToggleCategory}
         onAddCustomRule={handleAddCustomRule}
         onRemoveCustomRule={handleRemoveCustomRule}
+        onToggleBlockImages={handleToggleBlockImages}
       />
 
       <TabsDrawer
@@ -1005,9 +1204,10 @@ export default function App() {
         tabs={tabs}
         activeTabId={activeTab.id}
         onClose={() => setTabsOpen(false)}
-        onSelectTab={setActiveTabId}
+        onSelectTab={handleSelectTab}
         onCloseTab={handleCloseTab}
         onNewTab={handleNewTab}
+        onFreeRam={() => freeBackgroundRam(activeTabId)}
       />
 
       <LibrarySheet
@@ -1018,12 +1218,18 @@ export default function App() {
         history={history}
         accentTheme={accentTheme}
         readerTheme={adblock.readerTheme}
+        performance={performance}
+        blockImages={adblock.blockImages}
+        sleepingTabsCount={sleepingTabsCount}
         onClose={() => setLibraryOpen(false)}
         onNavigate={handleNavigate}
         onDeleteBookmark={handleDeleteBookmark}
         onClearHistory={() => setHistory([])}
         onChangeAccent={setAccentTheme}
         onChangeReaderTheme={handleChangeReaderTheme}
+        onUpdatePerformance={handleUpdatePerformance}
+        onToggleBlockImages={handleToggleBlockImages}
+        onFreeRam={() => freeBackgroundRam(activeTabId)}
         onResetStats={() => setStats(INITIAL_SHIELD_STATS)}
       />
     </div>

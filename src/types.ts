@@ -1,7 +1,8 @@
 export type FilterCategory = 'ads' | 'trackers' | 'popups' | 'miners' | 'cookies';
 export type ProtectionLevel = 'basic' | 'strict' | 'max';
-export type AccentTheme = 'cyan' | 'magenta' | 'amber';
+export type AccentTheme = 'cyan' | 'magenta' | 'amber' | 'matrix' | 'crimson' | 'violet';
 export type ReaderTheme = 'cyber' | 'original';
+export type SearchEngineId = 'duckduckgo' | 'wikipedia' | 'mojeek' | 'brave' | 'yandex' | 'google';
 
 export interface BlockedEntry {
   id: string;
@@ -46,8 +47,10 @@ export interface SearchResult {
 
 export interface SearchState {
   query: string;
+  engine: SearchEngineId;
   results: SearchResult[];
   blockedAds: number;
+  directUrl?: string;
   error?: string;
 }
 
@@ -67,6 +70,8 @@ export interface BrowserTab {
   savedKb: number;
   savedMs: number;
   readerMode: boolean;
+  hibernated: boolean;
+  lastActiveAt: number;
 }
 
 export interface BookmarkItem {
@@ -91,6 +96,16 @@ export interface AdBlockSettings {
   disabledHosts: string[];
   customRules: string[];
   readerTheme: ReaderTheme;
+  blockImages: boolean;
+}
+
+export interface PerformanceSettings {
+  liteMode: boolean;
+  autoSleepTabs: boolean;
+  maxActiveTabs: number;
+  gamerMode: boolean;
+  showFps: boolean;
+  searchEngine: SearchEngineId;
 }
 
 export interface TotalShieldStats {

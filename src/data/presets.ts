@@ -4,6 +4,8 @@ import type {
   BlockedEntry,
   BookmarkItem,
   FilterCategory,
+  PerformanceSettings,
+  SearchEngineId,
   TotalShieldStats,
 } from '../types';
 
@@ -56,6 +58,37 @@ export const DEFAULT_BOOKMARKS: BookmarkItem[] = [
   },
 ];
 
+export const GAMER_BOOKMARKS: BookmarkItem[] = [
+  {
+    id: 'gm-lichess',
+    title: 'Lichess',
+    url: 'https://lichess.org/',
+    category: 'Игры',
+    accent: '#00ff88',
+  },
+  {
+    id: 'gm-itch',
+    title: 'itch.io Web',
+    url: 'https://itch.io/games/html5',
+    category: 'Инди HTML5',
+    accent: '#ff3b5c',
+  },
+  {
+    id: 'gm-liquipedia',
+    title: 'Liquipedia',
+    url: 'https://liquipedia.net/',
+    category: 'Киберспорт',
+    accent: '#00f0ff',
+  },
+  {
+    id: 'gm-pcgw',
+    title: 'PCGamingWiki',
+    url: 'https://www.pcgamingwiki.com/wiki/Home',
+    category: 'Гайды',
+    accent: '#ffb800',
+  },
+];
+
 export const DEFAULT_ADBLOCK_SETTINGS: AdBlockSettings = {
   enabled: true,
   level: 'strict',
@@ -69,6 +102,22 @@ export const DEFAULT_ADBLOCK_SETTINGS: AdBlockSettings = {
   disabledHosts: [],
   customRules: [],
   readerTheme: 'cyber',
+  blockImages: false,
+};
+
+export function detectLowRamDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const mem = (navigator as Navigator & {deviceMemory?: number}).deviceMemory;
+  return typeof mem === 'number' && mem <= 2;
+}
+
+export const DEFAULT_PERFORMANCE_SETTINGS: PerformanceSettings = {
+  liteMode: detectLowRamDevice(),
+  autoSleepTabs: true,
+  maxActiveTabs: detectLowRamDevice() ? 2 : 3,
+  gamerMode: false,
+  showFps: false,
+  searchEngine: 'duckduckgo',
 };
 
 export const INITIAL_SHIELD_STATS: TotalShieldStats = {
@@ -81,11 +130,74 @@ export const INITIAL_SHIELD_STATS: TotalShieldStats = {
   savedMs: 0,
 };
 
-export const ACCENT_PRESETS: Array<{id: AccentTheme; label: string; primary: string; secondary: string}> = [
+export const ACCENT_PRESETS: Array<{
+  id: AccentTheme;
+  label: string;
+  primary: string;
+  secondary: string;
+}> = [
   {id: 'cyan', label: 'Кибер-циан', primary: '#00f0ff', secondary: '#ff2a85'},
   {id: 'magenta', label: 'Токио-маджента', primary: '#ff2e93', secondary: '#a855f7'},
   {id: 'amber', label: 'Нео-янтарь', primary: '#ffb800', secondary: '#00e5ff'},
+  {id: 'matrix', label: 'Матрица', primary: '#00ff88', secondary: '#00d4ff'},
+  {id: 'crimson', label: 'Алый протокол', primary: '#ff3b5c', secondary: '#ff9d00'},
+  {id: 'violet', label: 'Ультрафиолет', primary: '#a855f7', secondary: '#22d3ee'},
 ];
+
+export const SEARCH_ENGINES: Array<{
+  id: SearchEngineId;
+  label: string;
+  shortLabel: string;
+  hint: string;
+  directUrl: (q: string) => string;
+}> = [
+  {
+    id: 'duckduckgo',
+    label: 'DuckDuckGo',
+    shortLabel: 'DDG',
+    hint: 'Без слежки и рекламы',
+    directUrl: (q) => `https://duckduckgo.com/?q=${encodeURIComponent(q)}`,
+  },
+  {
+    id: 'wikipedia',
+    label: 'Википедия',
+    shortLabel: 'Wiki',
+    hint: 'Мгновенно и мало ОЗУ',
+    directUrl: (q) => `https://ru.wikipedia.org/w/index.php?search=${encodeURIComponent(q)}`,
+  },
+  {
+    id: 'brave',
+    label: 'Brave Search',
+    shortLabel: 'Brave',
+    hint: 'Независимый индекс',
+    directUrl: (q) => `https://search.brave.com/search?q=${encodeURIComponent(q)}`,
+  },
+  {
+    id: 'mojeek',
+    label: 'Mojeek',
+    shortLabel: 'Mojeek',
+    hint: 'Лёгкий и приватный',
+    directUrl: (q) => `https://www.mojeek.com/search?q=${encodeURIComponent(q)}`,
+  },
+  {
+    id: 'yandex',
+    label: 'Яндекс',
+    shortLabel: 'Я',
+    hint: 'Поиск по Рунету',
+    directUrl: (q) => `https://yandex.ru/search/?text=${encodeURIComponent(q)}`,
+  },
+  {
+    id: 'google',
+    label: 'Google',
+    shortLabel: 'G',
+    hint: 'Прямой запрос Google',
+    directUrl: (q) => `https://www.google.com/search?q=${encodeURIComponent(q)}`,
+  },
+];
+
+export function getSearchEngineMeta(id: SearchEngineId) {
+  return SEARCH_ENGINES.find((e) => e.id === id) || SEARCH_ENGINES[0];
+}
 
 export const CATEGORY_LABELS: Record<FilterCategory, string> = {
   ads: 'Реклама',
@@ -181,7 +293,6 @@ export function normalizeOmniboxInput(raw: string): string {
   if (/^https?:\/\//i.test(input)) {
     return input;
   }
-  // Treat domain-like input without spaces as URL
   if (!/\s/.test(input) && /^[a-z0-9-]+(\.[a-z0-9-]+)+([/:?#].*)?$/i.test(input)) {
     return `https://${input}`;
   }

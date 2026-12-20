@@ -17,6 +17,7 @@ export interface AdBlockOptions {
   categories: Record<FilterCategory, boolean>;
   customRules: string[];
   readerTheme: 'cyber' | 'original';
+  blockImages?: boolean;
 }
 
 export interface ReaderContent {
@@ -388,12 +389,23 @@ export function processHtmlWithAdBlock(
     else $el.remove();
   });
 
+  // Low-RAM image saver mode
+  if (options.blockImages) {
+    $('picture source, video, audio').remove();
+  }
+
   // Remove tracking pixels & rewrite image URLs
   $('img').each((_, el) => {
     const $el = $(el);
     const rawSrc = $el.attr('src') || $el.attr('data-src') || $el.attr('data-lazy-src') || '';
     const width = Number($el.attr('width') || '99');
     const height = Number($el.attr('height') || '99');
+
+    if (options.blockImages) {
+      pushBlocked(domainOf(rawSrc || 'image', finalUrl), 'ads', 'Скрыто изображение (экономия ОЗУ)', 65);
+      $el.remove();
+      return;
+    }
 
     if (options.enabled && rawSrc) {
       const adHit = options.categories.ads ? matchesList(rawSrc, AD_DOMAINS) : null;

@@ -10,6 +10,7 @@ interface TabsDrawerProps {
   onSelectTab: (id: string) => void;
   onCloseTab: (id: string) => void;
   onNewTab: (incognito?: boolean) => void;
+  onFreeRam: () => void;
 }
 
 export function TabsDrawer({
@@ -20,8 +21,11 @@ export function TabsDrawer({
   onSelectTab,
   onCloseTab,
   onNewTab,
+  onFreeRam,
 }: TabsDrawerProps) {
   if (!open) return null;
+
+  const sleepingCount = tabs.filter((t) => t.hibernated).length;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center sm:p-4">
@@ -35,17 +39,33 @@ export function TabsDrawer({
         <div className="mx-auto mt-2.5 h-1.5 w-10 rounded-full bg-slate-700 sm:hidden" />
 
         <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-4">
-          <h2 className="cyber-headline text-lg font-semibold text-white">
-            Вкладки <span className="font-mono text-sm font-normal tabular-nums text-slate-400">({tabs.length})</span>
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Закрыть список вкладок"
-            className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-400 hover:bg-white/5 hover:text-white"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="min-w-0">
+            <h2 className="cyber-headline text-lg font-semibold text-white">
+              Вкладки <span className="font-mono text-sm font-normal tabular-nums text-slate-400">({tabs.length})</span>
+            </h2>
+            {sleepingCount > 0 && (
+              <p className="text-xs text-[var(--accent-primary)]">Выгружено из ОЗУ: {sleepingCount}</p>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {tabs.length > 1 && (
+              <button
+                type="button"
+                onClick={onFreeRam}
+                className="min-h-[38px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs font-medium text-slate-200 whitespace-nowrap hover:border-[var(--border-neon)]"
+              >
+                Усыпить фон
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Закрыть список вкладок"
+              className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-400 hover:bg-white/5 hover:text-white"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-5">
@@ -86,6 +106,7 @@ export function TabsDrawer({
                       </div>
                       <div className="truncate font-mono text-[11px] text-slate-400">
                         {tab.incognito ? 'Инкогнито · ' : ''}
+                        {tab.hibernated ? 'Спит (ОЗУ свободно) · ' : ''}
                         {isNew ? 'Стартовая страница' : extractHost(tab.url)}
                       </div>
                     </div>

@@ -1,7 +1,20 @@
 import {useEffect, useRef} from 'react';
 import {AlertCircle, BookOpen, Globe, RefreshCw, Search, ShieldCheck} from 'lucide-react';
-import type {AdBlockSettings, BookmarkItem, BrowserTab, TotalShieldStats} from '../types';
-import {ADTEST_URL, NEWTAB_URL, SEARCH_PREFIX} from '../data/presets';
+import type {
+  AdBlockSettings,
+  BookmarkItem,
+  BrowserTab,
+  PerformanceSettings,
+  SearchEngineId,
+  TotalShieldStats,
+} from '../types';
+import {
+  ADTEST_URL,
+  getSearchEngineMeta,
+  NEWTAB_URL,
+  SEARCH_ENGINES,
+  SEARCH_PREFIX,
+} from '../data/presets';
 import {StartPage} from './StartPage';
 import {AdTestPage} from './AdTestPage';
 
@@ -10,8 +23,16 @@ interface WebViewportProps {
   bookmarks: BookmarkItem[];
   stats: TotalShieldStats;
   settings: AdBlockSettings;
+  performance: PerformanceSettings;
+  searchEngine: SearchEngineId;
+  sleepingTabsCount: number;
   shieldActiveForHost: boolean;
   onNavigate: (input: string) => void;
+  onSearchWithEngine: (query: string, engine: SearchEngineId) => void;
+  onSelectSearchEngine: (engine: SearchEngineId) => void;
+  onToggleGamerMode: () => void;
+  onToggleLiteMode: () => void;
+  onFreeRam: () => void;
   onReload: () => void;
   onOpenShield: () => void;
   onToggleHostShield: () => void;
@@ -25,8 +46,16 @@ export function WebViewport({
   bookmarks,
   stats,
   settings,
+  performance,
+  searchEngine,
+  sleepingTabsCount,
   shieldActiveForHost,
   onNavigate,
+  onSearchWithEngine,
+  onSelectSearchEngine,
+  onToggleGamerMode,
+  onToggleLiteMode,
+  onFreeRam,
   onReload,
   onOpenShield,
   onToggleHostShield,
@@ -85,7 +114,13 @@ export function WebViewport({
         stats={stats}
         adblockEnabled={settings.enabled}
         incognito={tab.incognito}
+        performance={performance}
+        sleepingTabsCount={sleepingTabsCount}
         onNavigate={onNavigate}
+        onSelectSearchEngine={onSelectSearchEngine}
+        onToggleGamerMode={onToggleGamerMode}
+        onToggleLiteMode={onToggleLiteMode}
+        onFreeRam={onFreeRam}
         onOpenShield={onOpenShield}
         onAddBookmark={onAddBookmark}
         onDeleteBookmark={onDeleteBookmark}
@@ -148,34 +183,67 @@ export function WebViewport({
 
   // Search results view
   if (tab.url.startsWith(SEARCH_PREFIX) && tab.searchData) {
-    const {query, results, blockedAds, error} = tab.searchData;
+    const {query, engine, results, blockedAds, directUrl, error} = tab.searchData;
+    const engineMeta = getSearchEngineMeta(engine || searchEngine);
     return (
       <div className="min-h-full bg-[var(--bg-canvas)] px-4 py-6 sm:px-6 animate-cyber-in">
         <div className="mx-auto max-w-3xl">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-4">
-            <div className="flex items-center gap-2 text-sm text-slate-300">
-              <Search className="h-4 w-4 text-[var(--accent-primary)]" />
-              <span>
-                Результаты по запросу <strong className="text-white">«{query}»</strong>
-              </span>
-            </div>
-            {blockedAds > 0 && (
-              <div className="flex items-center gap-1.5 text-xs text-[var(--accent-primary)]">
-                <ShieldCheck className="h-4 w-4" />
-                <span>Скрыто рекламных объявлений: {blockedAds}</span>
+          <div className="border-b border-[var(--border-subtle)] pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm text-slate-300">
+                <Search className="h-4 w-4 text-[var(--accent-primary)]" />
+                <span>
+                  {engineMeta.label}: <strong className="text-white">«{query}»</strong>
+                </span>
               </div>
-            )}
+              {blockedAds > 0 && (
+                <div className="flex items-center gap-1.5 text-xs text-[var(--accent-primary)]">
+                  <ShieldCheck className="h-4 w-4" />
+                  <span>Скрыто рекламы: {blockedAds}</span>
+                </div>
+              )}
+            </div>
+
+            {/* One-tap switch to another search engine */}
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              {SEARCH_ENGINES.map((item) => {
+                const active = item.id === engineMeta.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onSearchWithEngine(query, item.id)}
+                    className={`min-h-[34px] rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                      active
+                        ? 'border-[var(--border-neon)] bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {error && (
-            <div className="mt-6 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
-              {error}
+            <div className="mt-5 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
+              <p>{error}</p>
+              {directUrl && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate(directUrl)}
+                  className="mt-3 min-h-[40px] rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-semibold text-[var(--accent-ink)]"
+                >
+                  Открыть {engineMeta.label} напрямую
+                </button>
+              )}
             </div>
           )}
 
           {!error && results.length === 0 && (
             <div className="mt-8 rounded-2xl cyber-surface p-6 text-center text-sm text-slate-400">
-              По этому запросу ничего не найдено. Попробуйте изменить формулировку.
+              По этому запросу ничего не найдено. Попробуйте другой поисковик выше.
             </div>
           )}
 

@@ -1,15 +1,24 @@
 import {useState} from 'react';
 import {
   Bookmark,
+  Cpu,
   Download,
+  Gamepad2,
   History,
   Palette,
   RotateCcw,
   Trash2,
   X,
 } from 'lucide-react';
-import type {AccentTheme, BookmarkItem, HistoryItem, ReaderTheme} from '../types';
-import {ACCENT_PRESETS, extractHost} from '../data/presets';
+import type {
+  AccentTheme,
+  BookmarkItem,
+  HistoryItem,
+  PerformanceSettings,
+  ReaderTheme,
+  SearchEngineId,
+} from '../types';
+import {ACCENT_PRESETS, extractHost, SEARCH_ENGINES} from '../data/presets';
 import {usePWAInstall} from '../hooks/usePWAInstall';
 
 interface LibrarySheetProps {
@@ -19,12 +28,18 @@ interface LibrarySheetProps {
   history: HistoryItem[];
   accentTheme: AccentTheme;
   readerTheme: ReaderTheme;
+  performance: PerformanceSettings;
+  blockImages: boolean;
+  sleepingTabsCount: number;
   onClose: () => void;
   onNavigate: (url: string) => void;
   onDeleteBookmark: (id: string) => void;
   onClearHistory: () => void;
   onChangeAccent: (accent: AccentTheme) => void;
   onChangeReaderTheme: (theme: ReaderTheme) => void;
+  onUpdatePerformance: (patch: Partial<PerformanceSettings>) => void;
+  onToggleBlockImages: () => void;
+  onFreeRam: () => void;
   onResetStats: () => void;
 }
 
@@ -35,12 +50,18 @@ export function LibrarySheet({
   history,
   accentTheme,
   readerTheme,
+  performance,
+  blockImages,
+  sleepingTabsCount,
   onClose,
   onNavigate,
   onDeleteBookmark,
   onClearHistory,
   onChangeAccent,
   onChangeReaderTheme,
+  onUpdatePerformance,
+  onToggleBlockImages,
+  onFreeRam,
   onResetStats,
 }: LibrarySheetProps) {
   const [section, setSection] = useState<'bookmarks' | 'history' | 'settings'>(initialSection);
@@ -56,7 +77,7 @@ export function LibrarySheet({
         role="dialog"
         aria-modal="true"
         aria-label="Меню и настройки VoltNet"
-        className="animate-sheet-up relative flex max-h-[86vh] w-full flex-col overflow-hidden rounded-t-3xl border border-[var(--border-neon)] bg-[var(--bg-surface)] text-slate-100 shadow-2xl sm:max-w-lg sm:rounded-3xl"
+        className="animate-sheet-up relative flex max-h-[88vh] w-full flex-col overflow-hidden rounded-t-3xl border border-[var(--border-neon)] bg-[var(--bg-surface)] text-slate-100 shadow-2xl sm:max-w-lg sm:rounded-3xl"
       >
         <div className="mx-auto mt-2.5 h-1.5 w-10 rounded-full bg-slate-700 sm:hidden" />
 
@@ -79,7 +100,7 @@ export function LibrarySheet({
               [
                 ['bookmarks', 'Закладки', Bookmark],
                 ['history', 'История', History],
-                ['settings', 'Тема', Palette],
+                ['settings', 'Настройки', Palette],
               ] as const
             ).map(([id, label, Icon]) => (
               <button
@@ -180,10 +201,141 @@ export function LibrarySheet({
 
           {section === 'settings' && (
             <div className="space-y-6">
-              {/* Neon accent selector */}
+              {/* Gamer Mode */}
               <div>
-                <div className="mb-2.5 text-xs font-medium text-slate-400">Неоновая палитра</div>
-                <div className="grid gap-2 sm:grid-cols-3">
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-400">
+                  <Gamepad2 className="h-3.5 w-3.5" />
+                  <span>Игровой режим</span>
+                </div>
+                <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60">
+                  <button
+                    type="button"
+                    onClick={() => onUpdatePerformance({gamerMode: !performance.gamerMode})}
+                    className="flex min-h-[50px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left"
+                  >
+                    <div>
+                      <div className="text-sm font-medium text-white">Режим фокуса для игр</div>
+                      <div className="text-xs text-slate-400">Скрывает лишние панели и освобождает ОЗУ</div>
+                    </div>
+                    <span
+                      className={`text-xs font-semibold ${
+                        performance.gamerMode ? 'text-[var(--accent-primary)]' : 'text-slate-500'
+                      }`}
+                    >
+                      {performance.gamerMode ? 'Вкл' : 'Выкл'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onUpdatePerformance({showFps: !performance.showFps})}
+                    className="flex min-h-[46px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left"
+                  >
+                    <span className="text-sm text-slate-200">Счётчик FPS в игровом режиме</span>
+                    <span
+                      className={`text-xs font-semibold ${
+                        performance.showFps ? 'text-[var(--accent-primary)]' : 'text-slate-500'
+                      }`}
+                    >
+                      {performance.showFps ? 'Вкл' : 'Выкл'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 2 GB RAM / 32-bit optimization */}
+              <div>
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-400">
+                  <Cpu className="h-3.5 w-3.5" />
+                  <span>Оптимизация (32-бит · 2 ГБ ОЗУ)</span>
+                </div>
+                <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60">
+                  <button
+                    type="button"
+                    onClick={() => onUpdatePerformance({liteMode: !performance.liteMode})}
+                    className="flex min-h-[50px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left"
+                  >
+                    <div>
+                      <div className="text-sm font-medium text-white">Лёгкий режим интерфейса</div>
+                      <div className="text-xs text-slate-400">Отключает размытие, анимации и фон</div>
+                    </div>
+                    <span
+                      className={`text-xs font-semibold ${
+                        performance.liteMode ? 'text-[var(--accent-primary)]' : 'text-slate-500'
+                      }`}
+                    >
+                      {performance.liteMode ? 'Вкл' : 'Выкл'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onUpdatePerformance({autoSleepTabs: !performance.autoSleepTabs})}
+                    className="flex min-h-[50px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left"
+                  >
+                    <div>
+                      <div className="text-sm font-medium text-white">Автосон фоновых вкладок</div>
+                      <div className="text-xs text-slate-400">Держит в памяти не более {performance.maxActiveTabs} вкладок</div>
+                    </div>
+                    <span
+                      className={`text-xs font-semibold ${
+                        performance.autoSleepTabs ? 'text-[var(--accent-primary)]' : 'text-slate-500'
+                      }`}
+                    >
+                      {performance.autoSleepTabs ? 'Вкл' : 'Выкл'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onToggleBlockImages}
+                    className="flex min-h-[46px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left"
+                  >
+                    <span className="text-sm text-slate-200">Не грузить тяжёлые картинки</span>
+                    <span
+                      className={`text-xs font-semibold ${
+                        blockImages ? 'text-[var(--accent-secondary)]' : 'text-slate-500'
+                      }`}
+                    >
+                      {blockImages ? 'Вкл' : 'Выкл'}
+                    </span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={onFreeRam}
+                  className="mt-2.5 flex h-10 w-full items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs font-medium text-slate-200 hover:border-[var(--border-neon)]"
+                >
+                  Освободить память фоновых вкладок {sleepingTabsCount > 0 ? `(спят: ${sleepingTabsCount})` : ''}
+                </button>
+              </div>
+
+              {/* Search engine selector */}
+              <div>
+                <div className="mb-2 text-xs font-medium text-slate-400">Поисковик по умолчанию</div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {SEARCH_ENGINES.map((engine) => {
+                    const active = performance.searchEngine === engine.id;
+                    return (
+                      <button
+                        key={engine.id}
+                        type="button"
+                        onClick={() => onUpdatePerformance({searchEngine: engine.id as SearchEngineId})}
+                        className={`flex min-h-[54px] flex-col items-start justify-center rounded-xl border px-3 py-2 text-left transition-colors ${
+                          active
+                            ? 'border-[var(--border-neon)] bg-[var(--accent-primary)]/12 text-white'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 text-slate-300 hover:border-slate-600'
+                        }`}
+                      >
+                        <span className="text-xs font-semibold">{engine.label}</span>
+                        <span className="mt-0.5 text-[10px] leading-tight text-slate-400">{engine.hint}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 6 Neon accent themes */}
+              <div>
+                <div className="mb-2.5 text-xs font-medium text-slate-400">Неоновая палитра (6 тем)</div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                   {ACCENT_PRESETS.map((preset) => {
                     const active = accentTheme === preset.id;
                     return (
@@ -198,14 +350,8 @@ export function LibrarySheet({
                         }`}
                       >
                         <div className="flex items-center gap-1.5">
-                          <span
-                            className="h-3 w-3 rounded-full"
-                            style={{backgroundColor: preset.primary}}
-                          />
-                          <span
-                            className="h-3 w-3 rounded-full"
-                            style={{backgroundColor: preset.secondary}}
-                          />
+                          <span className="h-3 w-3 rounded-full" style={{backgroundColor: preset.primary}} />
+                          <span className="h-3 w-3 rounded-full" style={{backgroundColor: preset.secondary}} />
                         </div>
                         <span className="mt-1.5 text-xs font-medium">{preset.label}</span>
                       </button>

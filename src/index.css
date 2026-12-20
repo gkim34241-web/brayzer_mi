@@ -46,6 +46,62 @@
   --border-neon: rgba(255, 184, 0, 0.38);
 }
 
+[data-accent="matrix"] {
+  --accent-primary: #00ff88;
+  --accent-primary-rgb: 0, 255, 136;
+  --accent-secondary: #00d4ff;
+  --accent-secondary-rgb: 0, 212, 255;
+  --accent-ink: #03140b;
+  --bg-canvas: #050a08;
+  --bg-surface: #0b1410;
+  --bg-elevated: #111e18;
+  --border-subtle: rgba(52, 211, 153, 0.14);
+  --border-neon: rgba(0, 255, 136, 0.36);
+}
+
+[data-accent="crimson"] {
+  --accent-primary: #ff3b5c;
+  --accent-primary-rgb: 255, 59, 92;
+  --accent-secondary: #ff9d00;
+  --accent-secondary-rgb: 255, 157, 0;
+  --accent-ink: #190408;
+  --bg-canvas: #0b0608;
+  --bg-surface: #150c10;
+  --bg-elevated: #1f1218;
+  --border-subtle: rgba(251, 113, 133, 0.14);
+  --border-neon: rgba(255, 59, 92, 0.38);
+}
+
+[data-accent="violet"] {
+  --accent-primary: #a855f7;
+  --accent-primary-rgb: 168, 85, 247;
+  --accent-secondary: #22d3ee;
+  --accent-secondary-rgb: 34, 211, 238;
+  --accent-ink: #120620;
+  --bg-canvas: #08060e;
+  --bg-surface: #110d1c;
+  --bg-elevated: #181328;
+  --border-subtle: rgba(192, 132, 252, 0.15);
+  --border-neon: rgba(168, 85, 247, 0.4);
+}
+
+/* Lightweight mode for 32-bit Android / 2 GB RAM devices */
+[data-lite="true"] .neon-ring,
+[data-lite="true"] .neon-button-glow {
+  box-shadow: none !important;
+}
+
+[data-lite="true"] .backdrop-blur-md,
+[data-lite="true"] .backdrop-blur-sm {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+[data-lite="true"] .animate-cyber-in,
+[data-lite="true"] .animate-sheet-up {
+  animation: none !important;
+}
+
 @layer base {
   html,
   body,

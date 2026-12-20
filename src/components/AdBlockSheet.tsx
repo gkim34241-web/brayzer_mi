@@ -19,6 +19,7 @@ interface AdBlockSheetProps {
   onToggleCategory: (category: FilterCategory) => void;
   onAddCustomRule: (rule: string) => void;
   onRemoveCustomRule: (rule: string) => void;
+  onToggleBlockImages: () => void;
 }
 
 const LEVELS: Array<{id: ProtectionLevel; label: string; hint: string}> = [
@@ -45,6 +46,7 @@ export function AdBlockSheet({
   onToggleCategory,
   onAddCustomRule,
   onRemoveCustomRule,
+  onToggleBlockImages,
 }: AdBlockSheetProps) {
   const [newRule, setNewRule] = useState('');
   const [view, setView] = useState<'controls' | 'log' | 'rules'>('controls');
@@ -248,6 +250,20 @@ export function AdBlockSheet({
                       </button>
                     );
                   })}
+                  <button
+                    type="button"
+                    onClick={onToggleBlockImages}
+                    className="flex min-h-[48px] w-full items-center justify-between px-4 py-2.5 text-left transition-colors hover:bg-white/[0.03]"
+                  >
+                    <span className="text-sm text-slate-200">Скрывать картинки (ОЗУ)</span>
+                    <span
+                      className={`text-xs font-semibold ${
+                        settings.blockImages ? 'text-[var(--accent-secondary)]' : 'text-slate-500'
+                      }`}
+                    >
+                      {settings.blockImages ? 'Вкл' : 'Выкл'}
+                    </span>
+                  </button>
                 </div>
               </div>
             </div>

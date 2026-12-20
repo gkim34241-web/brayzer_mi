@@ -97,11 +97,24 @@ jobs:
           fi
           npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
 
-      - name: Генерация Android-проекта
+      - name: Генерация Android-проекта (32-бит)
         run: |
           npx cap add android
           npx cap sync android
           echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+          node <<'EOF'
+          const fs = require('fs');
+          const p = 'android/app/build.gradle';
+          let txt = fs.readFileSync(p, 'utf8');
+          if (!txt.includes('abiFilters')) {
+            txt = txt.replace(
+              /defaultConfig\s*\{/,
+              "defaultConfig {\n        ndk {\n            abiFilters 'armeabi-v7a', 'x86'\n        }",
+            );
+            fs.writeFileSync(p, txt);
+          }
+          console.log('Configured 32-bit ABI filters in build.gradle');
+          EOF
           if [ -f public/pwa-512x512.png ]; then
             for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
               dir="android/app/src/main/res/mipmap-$density"
@@ -113,23 +126,23 @@ jobs:
             done
           fi
 
-      - name: Сборка Debug APK через Gradle
+      - name: Сборка 32-bit Debug APK через Gradle
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk ../VoltNet-Browser-debug.apk
+          ./gradlew assembleDebug --no-daemon -Dorg.gradle.jvmargs="-Xmx1536m"
+          cp app/build/outputs/apk/debug/app-debug.apk ../VoltNet-Browser-32bit-debug.apk
 
       - name: Загрузка APK в артефакты GitHub Actions
         uses: actions/upload-artifact@v4
         with:
-          name: VoltNet-Browser-APK
-          path: VoltNet-Browser-debug.apk
+          name: VoltNet-Browser-32bit-APK
+          path: VoltNet-Browser-32bit-debug.apk
           retention-days: 30
 
       - name: Публикация релиза по тегу версии
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: VoltNet-Browser-debug.apk
+          files: VoltNet-Browser-32bit-debug.apk
           generate_release_notes: true
