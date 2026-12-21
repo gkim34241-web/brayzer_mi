@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="vn_bg">#07090F</color>
+    <color name="vn_surface">#0E1320</color>
+    <color name="vn_surface_alt">#141B2D</color>
+    <color name="vn_border">#232F48</color>
+    <color name="vn_text">#F1F5F9</color>
+    <color name="vn_text_muted">#8A97B2</color>
+    <color name="vn_cyan">#00F0FF</color>
+    <color name="vn_danger">#FF3B5C</color>
+    <color name="vn_amber">#FFB800</color>
+    <color name="vn_green">#00FF88</color>
+</resources>

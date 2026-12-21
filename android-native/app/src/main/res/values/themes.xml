@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.VoltNet" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/vn_cyan</item>
+        <item name="colorPrimaryVariant">@color/vn_cyan</item>
+        <item name="colorOnPrimary">#041016</item>
+        <item name="colorSecondary">@color/vn_cyan</item>
+        <item name="android:windowBackground">@color/vn_bg</item>
+        <item name="android:statusBarColor">@color/vn_bg</item>
+        <item name="android:navigationBarColor">@color/vn_bg</item>
+        <item name="android:textColorPrimary">@color/vn_text</item>
+        <item name="android:textColorSecondary">@color/vn_text_muted</item>
+        <item name="android:colorBackground">@color/vn_bg</item>
+    </style>
+
+    <style name="VoltNetDialogTheme" parent="Theme.MaterialComponents.Dialog.Alert">
+        <item name="android:windowBackground">@color/vn_surface</item>
+        <item name="colorPrimary">@color/vn_cyan</item>
+        <item name="colorAccent">@color/vn_cyan</item>
+        <item name="android:textColorPrimary">@color/vn_text</item>
+        <item name="android:textColorSecondary">@color/vn_text_muted</item>
+    </style>
+</resources>
